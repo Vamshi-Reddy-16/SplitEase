@@ -1,0 +1,48 @@
+# SplitEase 2.0 implementation status
+
+Updated: 2026-12-26
+
+## Operating boundary
+
+Phase 0 and Phase 1 remain verified in Git history. Atlas DNS previously failed with `ENOTFOUND`; all current verification uses isolated repositories and synthetic data. No live database, payment, public deployment, or external AI credential is used.
+
+## Phase matrix
+
+| Phase                                | Status                             | Evidence / limitation                                                                                                                                                                                    |
+| ------------------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2 — Identity and authorization       | NOT IMPLEMENTED                    | Requires a reviewed persistent session/user design and isolated integration environment. No insecure client-only auth is being introduced.                                                               |
+| 3 — Deterministic financial engine   | IMPLEMENTED BUT PARTIALLY VERIFIED | Minor-unit primitives, equal/exact/percentage/weighted strategies, reconciliation, deterministic tie-breaking, and 1,000 seeded scenarios are implemented. Legacy migration and ledger mutations remain. |
+| 4 — Expense and settlement workflows | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 equal-split workflow exists; audited adjustments, partial settlements, recurrence, and activity timeline remain.                                                                                 |
+| 5 — AI receipts                      | NOT IMPLEMENTED                    | No authorized Gemini credential or private receipt-storage service is configured.                                                                                                                        |
+| 6 — Assistant                        | NOT IMPLEMENTED                    | Depends on identity, authorization, and a bounded AI provider.                                                                                                                                           |
+| 7 — ML                               | NOT IMPLEMENTED                    | No approved dataset or measured experiment artifacts exist.                                                                                                                                              |
+| 8 — Premium UX                       | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 responsive light/dark product shell exists; later feature pages do not.                                                                                                                          |
+| 9 — Security/reliability             | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 headers, validation, audit, and isolated tests exist; auth/ledger/file-upload threat surface remains.                                                                                            |
+| 10 — Deployment/release candidate    | IMPLEMENTED BUT PARTIALLY VERIFIED | CI, workspace builds, and local browser verification exist; no public deployment or stable release tag.                                                                                                  |
+
+## Current implementation plan
+
+1. Add deterministic minor-unit domain primitives without changing existing MongoDB documents.
+2. Add seeded reconciliation and allocation tests, including 1,000 scenarios.
+3. Add migration inventory/dry-run tooling without touching Atlas.
+4. Re-run all Phase 1 gates and document exact results.
+5. Only then evaluate secure identity and authorization as a separate, reviewable change.
+
+## Latest verification
+
+- Domain typecheck: passed.
+- Domain tests: 4 passed, including 1,000 seeded allocation scenarios.
+- Live Atlas: not accessed; previous DNS failure remains unresolved.
+
+## Security considerations
+
+- No credentials are printed or committed.
+- No live Atlas data is read or migrated.
+- Existing floating-point records are not silently rewritten.
+- AI and authentication are not represented as available functionality.
+
+## External blockers
+
+- Atlas DNS/connectivity remains unverified.
+- No authorized Gemini provider configuration is present.
+- Public hosting, HTTPS, production secrets, and migration approval are unavailable and intentionally not fabricated.

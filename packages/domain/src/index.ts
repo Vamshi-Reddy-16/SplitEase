@@ -44,3 +44,5 @@ export function makeSettlements(balances: Record<string, Balance>): Settlement[]
   }
   return result;
 }
+
+export * from "./money.js";
