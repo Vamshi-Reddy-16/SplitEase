@@ -10,3 +10,6 @@ playwright-report/
 *.local
 tmp/
 data/
+dist/
+apps/*/dist/
+packages/*/dist/

@@ -9,10 +9,13 @@
 
 ## Phase 1 — Product and platform foundation
 
-- Introduce React and TypeScript incrementally
-- Add user identity, secure authentication, sessions, and authorization
-- Replace name-based relationships with stable IDs
-- Add API contracts and a service/domain layer
+- Establish the React/Vite TypeScript web app and Express TypeScript API workspace
+- Add shared Zod contracts, repository injection, and backend-authoritative summaries
+- Preserve name-based relationships and floating-point equal splits for compatibility
+- Add responsive light/dark navigation, group/expense workflows, and isolated demo mode
+- Add strict type checks, production builds, and full-stack Playwright coverage
+
+Authentication, stable IDs, and public deployment remain intentionally deferred.
 
 ## Phase 2 — Financial engine
 

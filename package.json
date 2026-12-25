@@ -2,19 +2,36 @@
   "name": "splitease",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "test": "node --test tests/*.test.js",
-    "test:unit": "node --test tests/calculations.test.js tests/validation.test.js",
-    "test:integration": "node --test tests/api.test.js",
+    "dev": "concurrently -k -n api,web -c green,cyan \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "npm --workspace apps/api run dev",
+    "dev:web": "npm --workspace apps/web run dev",
+    "build": "npm run build:contracts && npm run build:domain && npm run build:api && npm run build:web",
+    "build:contracts": "npm --workspace packages/contracts run build",
+    "build:domain": "npm --workspace packages/domain run build",
+    "build:api": "npm --workspace apps/api run build",
+    "build:web": "npm --workspace apps/web run build",
+    "typecheck": "npm run typecheck:contracts && npm run typecheck:domain && npm run typecheck:api && npm run typecheck:web",
+    "typecheck:contracts": "npm --workspace packages/contracts run typecheck",
+    "typecheck:domain": "npm run build:contracts && npm --workspace packages/domain run typecheck",
+    "typecheck:api": "npm run build:contracts && npm run build:domain && npm --workspace apps/api run typecheck",
+    "typecheck:web": "npm --workspace apps/web run typecheck",
+    "test": "node --test tests/*.test.js && npm --workspace packages/domain test && npm --workspace apps/api test",
+    "test:unit": "node --test tests/calculations.test.js tests/validation.test.js && npm --workspace packages/domain test",
+    "test:integration": "node --test tests/api.test.js && npm --workspace apps/api test",
     "test:watch": "node --test --watch",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run lint && npm run format:check && npm test",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm test",
     "smoke": "node scripts/smoke.js",
-    "start": "node server.js",
-    "dev": "nodemon server.js"
+    "start": "npm --workspace apps/api start",
+    "start:web": "npm --workspace apps/web run preview"
   },
   "keywords": [],
   "author": "",
@@ -24,13 +41,27 @@
     "cors": "^2.8.6",
     "dotenv": "^18.0.9",
     "express": "^5.3.0",
-    "mongoose": "^9.13.6"
+    "mongoose": "^9.13.6",
+    "zod": "^4.1.12"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "eslint": "^10.17.0",
     "nodemon": "^3.1.11",
-    "prettier": "^3.10.3"
+    "prettier": "^3.10.3",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.5",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.0.4",
+    "autoprefixer": "^10.4.22",
+    "concurrently": "^9.2.1",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.2"
   },
   "overrides": {
     "semver": "^7.8.6"

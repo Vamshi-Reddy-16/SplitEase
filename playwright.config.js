@@ -8,13 +8,13 @@ module.exports = defineConfig({
   outputDir: "test-results",
   reporter: [["list"], ["html", { outputFolder: "playwright-report", open: "never" }]],
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL: "http://127.0.0.1:4174",
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "node scripts/browser-server.js",
-    url: "http://127.0.0.1:4173/api/health",
+    command: "SKIP_DATABASE=1 TEST_MODE=1 CORS_ORIGINS=http://127.0.0.1:4174 npm run dev",
+    url: "http://127.0.0.1:4174",
     reuseExistingServer: false,
     timeout: 15000,
   },

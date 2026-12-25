@@ -1,0 +1,585 @@
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import {
+  BarChart3,
+  Check,
+  ChevronDown,
+  CircleDollarSign,
+  LayoutDashboard,
+  Menu,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+  Users,
+  X,
+} from "lucide-react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  createExpenseSchema,
+  createGroupSchema,
+  type CreateExpenseInput,
+  type CreateGroupInput,
+  type Group,
+} from "@splitease/contracts";
+import { api } from "./api";
+
+const money = (value: number) =>
+  `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function Shell({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [dark, setDark] = useState(localStorage.getItem("splitease-theme") === "dark");
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("splitease-theme", dark ? "dark" : "light");
+  }, [dark]);
+  return (
+    <div className="shell">
+      <aside className={open ? "sidebar open" : "sidebar"}>
+        <div className="brand">
+          <span className="brand-mark">S</span>
+          <span>
+            Split<span>Ease</span>
+            <small>SHARED FINANCES</small>
+          </span>
+        </div>
+        <nav>
+          <NavLink to="/" onClick={() => setOpen(false)}>
+            <LayoutDashboard size={18} />
+            Overview
+          </NavLink>
+          <NavLink to="/groups" onClick={() => setOpen(false)}>
+            <Users size={18} />
+            Groups
+          </NavLink>
+          <NavLink to="/expenses" onClick={() => setOpen(false)}>
+            <CircleDollarSign size={18} />
+            Expenses
+          </NavLink>
+          <NavLink to="/balances" onClick={() => setOpen(false)}>
+            <BarChart3 size={18} />
+            Balances
+          </NavLink>
+        </nav>
+        <div className="sidebar-foot">
+          <span className="status-dot" /> Demo-safe workspace
+        </div>
+      </aside>
+      {open && <button className="scrim" aria-label="Close navigation" onClick={() => setOpen(false)} />}
+      <main className="main">
+        <header>
+          <button className="icon-button mobile-only" onClick={() => setOpen(true)} aria-label="Open navigation">
+            <Menu size={20} />
+          </button>
+          <div>
+            <span className="kicker">WORKSPACE / SPLITEASE</span>
+            <h1>Make shared spending feel simple.</h1>
+          </div>
+          <div className="header-actions">
+            <button className="icon-button" onClick={() => setDark(!dark)} aria-label="Toggle theme">
+              {dark ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            <NavLink className="primary-button" to="/expenses">
+              <Plus size={17} /> Add expense
+            </NavLink>
+          </div>
+        </header>
+        <div className="page">{children}</div>
+      </main>
+    </div>
+  );
+}
+function ErrorState({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div className="empty error">
+      <strong>We couldn’t load this workspace.</strong>
+      <span>{message}</span>
+      <button className="secondary-button" onClick={retry}>
+        Try again
+      </button>
+    </div>
+  );
+}
+function Loading() {
+  return (
+    <div className="loading-grid">
+      <div />
+      <div />
+      <div />
+    </div>
+  );
+}
+function Metric({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return (
+    <article className="metric">
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>{hint}</small>
+    </article>
+  );
+}
+function Dashboard() {
+  const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const [selected, setSelected] = useState("");
+  const group = selected || groups.data?.[0]?.name || "";
+  const summary = useQuery({
+    queryKey: ["summary", group],
+    queryFn: () => api.summary(group),
+    enabled: Boolean(group),
+  });
+  if (groups.isLoading) return <Loading />;
+  if (groups.isError) return <ErrorState message={groups.error.message} retry={() => groups.refetch()} />;
+  const data = summary.data;
+  const total = data?.totalSpending || 0;
+  return (
+    <>
+      <section className="hero">
+        <div>
+          <span className="eyebrow">A CLEARER WAY TO SPLIT</span>
+          <h2>Your money, in balance.</h2>
+          <p>See recorded spending, shared balances, and the next fair move in one calm view.</p>
+        </div>
+        <div className="select-wrap">
+          <label htmlFor="group-select">Active group</label>
+          <select id="group-select" value={group} onChange={(e) => setSelected(e.target.value)}>
+            {groups.data?.length ? (
+              groups.data.map((item) => <option key={item.id}>{item.name}</option>)
+            ) : (
+              <option>No groups yet</option>
+            )}
+          </select>
+          <ChevronDown size={16} />
+        </div>
+      </section>
+      {!groups.data?.length ? (
+        <EmptyDashboard />
+      ) : (
+        <>
+          <div className="metrics">
+            <Metric label="Group spending" value={money(total)} hint="Recorded expenses in this group" />
+            <Metric label="Members" value={String(data?.group.members.length || 0)} hint="Named participants" />
+            <Metric label="Expenses" value={String(data?.expenses.length || 0)} hint="Recorded transactions" />
+            <Metric
+              label="To settle"
+              value={money(data?.settlements.reduce((sum, item) => sum + item.amount, 0) || 0)}
+              hint="Suggested transfers"
+            />
+          </div>
+          <div className="content-grid">
+            <section className="panel">
+              <div className="panel-heading">
+                <div>
+                  <span className="eyebrow">RECENT ACTIVITY</span>
+                  <h3>Recorded expenses</h3>
+                </div>
+                <NavLink to="/expenses" className="text-link">
+                  View all
+                </NavLink>
+              </div>
+              {data?.expenses.length ? (
+                <div className="expense-list">
+                  {data.expenses
+                    .slice(-5)
+                    .reverse()
+                    .map((expense) => (
+                      <div className="expense-row" key={expense.id}>
+                        <span className="avatar">{expense.payer[0]}</span>
+                        <div>
+                          <strong>{expense.description}</strong>
+                          <small>
+                            Paid by {expense.payer} · split {expense.splitAmong.length} ways
+                          </small>
+                        </div>
+                        <b>{money(expense.amount)}</b>
+                      </div>
+                    ))}
+                </div>
+              ) : (
+                <div className="empty">No expenses recorded yet.</div>
+              )}
+            </section>
+            <section className="panel">
+              <div className="panel-heading">
+                <div>
+                  <span className="eyebrow">SETTLEMENT PLAN</span>
+                  <h3>Who pays whom</h3>
+                </div>
+                <NavLink to="/balances" className="text-link">
+                  Details
+                </NavLink>
+              </div>
+              {data?.settlements.length ? (
+                data.settlements.map((item, index) => (
+                  <div className="settlement" key={index}>
+                    <span>{item.from}</span>
+                    <span className="arrow">→</span>
+                    <span>{item.to}</span>
+                    <b>{money(item.amount)}</b>
+                  </div>
+                ))
+              ) : (
+                <div className="empty">
+                  <Check size={18} />
+                  Everyone is settled up.
+                </div>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+function EmptyDashboard() {
+  return (
+    <section className="empty large">
+      <Users size={26} />
+      <h3>Create your first group</h3>
+      <p>Set up a group with named members, then log shared expenses from there.</p>
+      <NavLink to="/groups" className="primary-button">
+        Create group
+      </NavLink>
+    </section>
+  );
+}
+function Groups() {
+  const query = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: api.createGroup,
+    onSuccess: () => client.invalidateQueries({ queryKey: ["groups"] }),
+  });
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<CreateGroupInput>({ resolver: zodResolver(createGroupSchema), defaultValues: { members: [] } });
+  const submit = (value: CreateGroupInput) =>
+    mutation.mutate(value, { onSuccess: () => reset({ name: "", members: [] }) });
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">GROUPS</span>
+          <h2>Your shared spaces.</h2>
+        </div>
+      </div>
+      <div className="two-col">
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <h3>New group</h3>
+              <p>Add names exactly as they appear in your shared notes.</p>
+            </div>
+          </div>
+          <form onSubmit={handleSubmit(submit)}>
+            <label>
+              Group name
+              <input {...register("name")} placeholder="e.g. Goa weekend" />
+              {errors.name && <em>{errors.name.message}</em>}
+            </label>
+            <label>
+              Members
+              <input
+                placeholder="Asha, Ben, Chen"
+                onChange={(e) => {
+                  const members = e.target.value
+                    .split(",")
+                    .map((value) => value.trim())
+                    .filter(Boolean);
+                  void register("members").onChange({ target: { name: "members", value: members } });
+                }}
+              />
+              {errors.members && <em>{errors.members.message}</em>}
+            </label>
+            <button className="primary-button" disabled={mutation.isPending}>
+              {mutation.isPending ? "Creating…" : "Create group"}
+            </button>
+            {mutation.isError && <em>{mutation.error.message}</em>}
+          </form>
+        </section>
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <span className="eyebrow">SAVED GROUPS</span>
+              <h3>{query.data?.length || 0} active groups</h3>
+            </div>
+          </div>
+          {query.isLoading ? (
+            <Loading />
+          ) : query.data?.length ? (
+            <div className="group-list">
+              {query.data.map((group) => (
+                <NavLink className="group-card" to={`/groups/${encodeURIComponent(group.name)}`} key={group.id}>
+                  <span className="group-icon">
+                    <Users size={18} />
+                  </span>
+                  <span>
+                    <strong>{group.name}</strong>
+                    <small>{group.members.length} members</small>
+                  </span>
+                  <ChevronDown size={17} />
+                </NavLink>
+              ))}
+            </div>
+          ) : (
+            <div className="empty">Your created groups will appear here.</div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+function GroupDetails() {
+  const { name = "" } = useParams();
+  const summary = useQuery({ queryKey: ["summary", name], queryFn: () => api.summary(name) });
+  if (summary.isLoading) return <Loading />;
+  if (summary.isError) return <ErrorState message={summary.error.message} retry={() => summary.refetch()} />;
+  const data = summary.data!;
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">GROUP DETAIL</span>
+          <h2>{data.group.name}</h2>
+          <p>{data.group.members.join(" · ")}</p>
+        </div>
+        <NavLink className="primary-button" to="/expenses">
+          <Plus size={17} /> Add expense
+        </NavLink>
+      </div>
+      <div className="metrics">
+        <Metric label="Total recorded" value={money(data.totalSpending)} hint={`${data.expenses.length} expenses`} />
+        <Metric label="Members" value={String(data.group.members.length)} hint="Equal split available" />
+        <Metric
+          label="Outstanding"
+          value={money(data.settlements.reduce((sum, item) => sum + item.amount, 0))}
+          hint="Suggested transfers"
+        />
+      </div>
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">BALANCES</span>
+            <h3>Member balances</h3>
+          </div>
+        </div>
+        <div className="balance-table">
+          {Object.entries(data.balances).map(([member, balance]) => (
+            <div key={member}>
+              <strong>{member}</strong>
+              <span>Paid {money(balance.paid)}</span>
+              <span>Share {money(balance.share)}</span>
+              <b className={balance.net >= 0 ? "positive" : "negative"}>
+                {balance.net >= 0 ? "Gets back " : "Owes "}
+                {money(Math.abs(balance.net))}
+              </b>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
+function Expenses() {
+  const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const [groupName, setGroupName] = useState("");
+  const [search, setSearch] = useState("");
+  const group = groups.data?.find((item) => item.name === groupName) || groups.data?.[0];
+  const expenses = useQuery({
+    queryKey: ["expenses", group?.name],
+    queryFn: () => api.expenses(group?.name),
+    enabled: Boolean(group),
+  });
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: api.createExpense,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["expenses"] });
+      client.invalidateQueries({ queryKey: ["summary"] });
+      reset();
+    },
+  });
+  const {
+    register,
+    handleSubmit,
+    watch,
+    reset,
+    formState: { errors },
+  } = useForm<CreateExpenseInput>({
+    resolver: zodResolver(createExpenseSchema) as any,
+    defaultValues: { splitAmong: [] },
+  });
+  const selected = watch("splitAmong") || [];
+  const filteredExpenses = expenses.data
+    ?.slice()
+    .reverse()
+    .filter((expense) => `${expense.description} ${expense.payer}`.toLowerCase().includes(search.toLowerCase()));
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">EXPENSES</span>
+          <h2>Every shared payment, recorded.</h2>
+        </div>
+      </div>
+      <div className="two-col">
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <h3>Add expense</h3>
+              <p>Phase 1 supports equal splitting.</p>
+            </div>
+          </div>
+          {group ? (
+            <form
+              onSubmit={handleSubmit((value) =>
+                mutation.mutate({ ...(value as CreateExpenseInput), groupName: group.name })
+              )}
+            >
+              <label>
+                Group
+                <select value={group.name} onChange={(e) => setGroupName(e.target.value)}>
+                  {groups.data?.map((item) => (
+                    <option key={item.id}>{item.name}</option>
+                  ))}
+                </select>
+              </label>
+              <input type="hidden" {...register("groupName")} value={group.name} />
+              <label>
+                Description
+                <input {...register("description")} placeholder="Hotel booking" />
+                {errors.description && <em>{errors.description.message}</em>}
+              </label>
+              <label>
+                Amount (INR)
+                <input type="number" step="0.01" {...register("amount")} placeholder="0.00" />
+                {errors.amount && <em>{errors.amount.message}</em>}
+              </label>
+              <label>
+                Payer
+                <select {...register("payer")}>
+                  <option value="">Choose payer</option>
+                  {group.members.map((member) => (
+                    <option key={member}>{member}</option>
+                  ))}
+                </select>
+              </label>
+              <fieldset>
+                <legend>Split between</legend>
+                {group.members.map((member) => (
+                  <label className="check" key={member}>
+                    <input type="checkbox" value={member} {...register("splitAmong")} />
+                    <span>{member}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <div className="split-preview">
+                {selected.length && watch("amount")
+                  ? `${money(Number(watch("amount")) / selected.length)} each`
+                  : "Select members to preview the equal split."}
+              </div>
+              <button className="primary-button" disabled={mutation.isPending}>
+                {mutation.isPending ? "Saving…" : "Save expense"}
+              </button>
+              {mutation.isError && <em>{mutation.error.message}</em>}
+            </form>
+          ) : (
+            <div className="empty">Create a group before recording an expense.</div>
+          )}
+        </section>
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <span className="eyebrow">ACTIVITY</span>
+              <h3>Expense history</h3>
+            </div>
+            <div className="search-box">
+              <Search size={16} />
+              <input
+                aria-label="Search expenses"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search"
+              />
+            </div>
+          </div>
+          {expenses.isLoading ? (
+            <Loading />
+          ) : filteredExpenses?.length ? (
+            <div className="expense-list">
+              {filteredExpenses.map((expense) => (
+                <div className="expense-row" key={expense.id}>
+                  <span className="avatar">{expense.payer[0]}</span>
+                  <div>
+                    <strong>{expense.description}</strong>
+                    <small>
+                      {expense.payer} · {expense.splitAmong.join(", ")}
+                    </small>
+                  </div>
+                  <b>{money(expense.amount)}</b>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="empty">No expenses for this group yet.</div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+function SimpleBalances() {
+  const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const group = groups.data?.[0];
+  const summary = useQuery({
+    queryKey: ["summary", group?.name],
+    queryFn: () => api.summary(group!.name),
+    enabled: Boolean(group),
+  });
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">BALANCES</span>
+          <h2>Clear the next move.</h2>
+        </div>
+      </div>
+      {summary.data ? (
+        <section className="panel">
+          <div className="balance-table">
+            {Object.entries(summary.data.balances).map(([member, balance]) => (
+              <div key={member}>
+                <strong>{member}</strong>
+                <span>Paid {money(balance.paid)}</span>
+                <span>Share {money(balance.share)}</span>
+                <b className={balance.net >= 0 ? "positive" : "negative"}>
+                  {balance.net >= 0 ? "Gets back " : "Owes "}
+                  {money(Math.abs(balance.net))}
+                </b>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : (
+        <EmptyDashboard />
+      )}
+    </>
+  );
+}
+export default function App() {
+  return (
+    <Shell>
+      <Routes>
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/groups" element={<Groups />} />
+        <Route path="/groups/:name" element={<GroupDetails />} />
+        <Route path="/expenses" element={<Expenses />} />
+        <Route path="/balances" element={<SimpleBalances />} />
+      </Routes>
+    </Shell>
+  );
+}

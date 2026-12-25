@@ -1,6 +1,15 @@
 module.exports = [
   {
-    ignores: ["node_modules/**", "coverage/**", "test-results/**", "playwright-report/**", "backups/**"],
+    ignores: [
+      "node_modules/**",
+      "coverage/**",
+      "test-results/**",
+      "playwright-report/**",
+      "backups/**",
+      "**/dist/**",
+      "apps/web/postcss.config.js",
+      "apps/web/tailwind.config.js",
+    ],
   },
   {
     files: ["**/*.js"],

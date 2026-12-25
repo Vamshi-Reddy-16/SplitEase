@@ -3,4 +3,7 @@ backups/
 coverage/
 test-results/
 playwright-report/
+.*/dist/
+apps/*/dist/
+packages/*/dist/
 .git/

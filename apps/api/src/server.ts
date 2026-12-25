@@ -1,0 +1,34 @@
+import "dotenv/config";
+import mongoose from "mongoose";
+import { createApiApp } from "./app.js";
+import { MemoryRepositories, mongoRepositories } from "./repositories.js";
+
+const port = Number(process.env.PORT || 3001);
+const demo = process.env.DEMO_MODE === "1";
+const skipDatabase = process.env.SKIP_DATABASE === "1";
+if (process.env.NODE_ENV === "production" && demo) throw new Error("DEMO_MODE is not allowed in production.");
+const repositories = demo ? new MemoryRepositories(true) : skipDatabase ? new MemoryRepositories() : mongoRepositories;
+const start = async () => {
+  if (!demo && !skipDatabase) {
+    if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required unless SKIP_DATABASE=1.");
+    await mongoose.connect(process.env.MONGODB_URI);
+  }
+  const app = createApiApp(
+    repositories,
+    (process.env.CORS_ORIGINS || `http://localhost:${port}`)
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+  );
+  const server = app.listen(port, () => console.log(`SplitEase API listening on ${port}${demo ? " (demo mode)" : ""}`));
+  const shutdown = async () => {
+    server.close();
+    if (mongoose.connection.readyState) await mongoose.disconnect();
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+};
+start().catch((error) => {
+  console.error(`API startup failed: ${error.name || "Error"}`);
+  process.exit(1);
+});

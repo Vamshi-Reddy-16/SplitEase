@@ -1,0 +1,62 @@
+openapi: 3.0.3
+info:
+  title: SplitEase API
+  version: 1.0.0
+  description: Typed group expense and authoritative summary endpoints.
+paths:
+  /api/health:
+    get:
+      responses:
+        "200": { description: Service is alive }
+  /api/v1/groups:
+    get:
+      responses:
+        "200": { description: Group list }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/CreateGroup" } }
+      responses:
+        "201": { description: Group created }
+        "400": { description: Invalid group }
+        "409": { description: Duplicate group }
+  /api/v1/groups/{name}/summary:
+    get:
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Authoritative summary }
+        "404": { description: Group not found }
+  /api/v1/expenses:
+    get:
+      parameters:
+        - { name: groupName, in: query, required: false, schema: { type: string } }
+      responses:
+        "200": { description: Expense list }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: "#/components/schemas/CreateExpense" } }
+      responses:
+        "201": { description: Expense created }
+        "400": { description: Invalid expense }
+        "404": { description: Group not found }
+components:
+  schemas:
+    CreateGroup:
+      type: object
+      required: [name, members]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        members: { type: array, minItems: 2, items: { type: string } }
+    CreateExpense:
+      type: object
+      required: [groupName, description, amount, payer, splitAmong]
+      properties:
+        groupName: { type: string }
+        description: { type: string }
+        amount: { type: number, exclusiveMinimum: 0 }
+        payer: { type: string }
+        splitAmong: { type: array, minItems: 1, items: { type: string } }
