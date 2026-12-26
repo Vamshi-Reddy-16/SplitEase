@@ -3,6 +3,7 @@ import express, { type RequestHandler } from "express";
 import { createExpenseSchema, createGroupSchema } from "@splitease/contracts";
 import { calculateBalances, makeSettlements } from "@splitease/domain";
 import type { Repositories } from "./repositories.js";
+import { hashPassword, normalizeEmail, type AuthStore, verifyPassword, newToken, SESSION_TTL_MS } from "./auth.js";
 
 const ok = <T>(data: T) => ({ success: true as const, data });
 const fail = (code: string, message: string) => ({ success: false as const, error: { code, message } });
@@ -11,8 +12,19 @@ const asyncRoute =
   (req, res, next) =>
     Promise.resolve(handler(req, res, next)).catch(next);
 
-export function createApiApp(repositories: Repositories, origins: string[] = []) {
+type AppOptions = { authStore?: AuthStore; authRequired?: boolean };
+const cookie = (req: express.Request, name: string) =>
+  req.headers.cookie
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
+export function createApiApp(repositories: Repositories, origins: string[] = [], options: AppOptions = {}) {
   const app = express();
+  const authRequired = options.authRequired ?? true;
+  const authStore = options.authStore;
+  (app as any).authStore = authStore;
+  const authAttempts = new Map<string, { count: number; resetAt: number }>();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -31,6 +43,87 @@ export function createApiApp(repositories: Repositories, origins: string[] = [])
     })
   );
   app.use(express.json({ limit: "100kb" }));
+  const currentUser = async (req: express.Request) => {
+    if (!authStore) return null;
+    const sessionId = cookie(req, "splitease.sid");
+    if (!sessionId) return null;
+    const session = await authStore.findSession(sessionId);
+    return session ? { session, user: await authStore.findUserById(session.userId) } : null;
+  };
+  const requireAuth: express.RequestHandler = async (req, res, next) => {
+    const auth = await currentUser(req);
+    if (!auth?.user) return res.status(401).json(fail("UNAUTHENTICATED", "Authentication is required."));
+    (req as any).auth = auth;
+    next();
+  };
+  const csrf: express.RequestHandler = (req, res, next) => {
+    if (!authRequired || ["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    const auth = (req as any).auth;
+    if (!auth || req.header("x-csrf-token") !== auth.session.csrfToken)
+      return res.status(403).json(fail("CSRF_FAILED", "A valid CSRF token is required."));
+    next();
+  };
+  app.post(
+    "/api/v1/auth/register",
+    asyncRoute(async (req, res) => {
+      if (!authStore) return res.status(503).json(fail("AUTH_UNAVAILABLE", "Authentication storage is unavailable."));
+      const email = normalizeEmail(String(req.body?.email || ""));
+      const displayName = String(req.body?.displayName || "").trim();
+      const password = String(req.body?.password || "");
+      if (!/^\S+@\S+\.\S+$/.test(email) || displayName.length < 2)
+        return res.status(400).json(fail("INVALID_REGISTRATION", "Provide a valid email and display name."));
+      try {
+        const user = await authStore.createUser(email, displayName, await hashPassword(password));
+        return res.status(201).json(ok(await issueSession(user, req, res)));
+      } catch (error: any) {
+        return res
+          .status(error.code === "EMAIL_EXISTS" ? 409 : 400)
+          .json(fail(error.code || "INVALID_REGISTRATION", error.message || "Registration failed."));
+      }
+    })
+  );
+  app.post(
+    "/api/v1/auth/login",
+    asyncRoute(async (req, res) => {
+      if (!authStore) return res.status(503).json(fail("AUTH_UNAVAILABLE", "Authentication storage is unavailable."));
+      const email = normalizeEmail(String(req.body?.email || ""));
+      const attempt = authAttempts.get(email) || { count: 0, resetAt: Date.now() + 15 * 60_000 };
+      if (attempt.resetAt < Date.now()) {
+        attempt.count = 0;
+        attempt.resetAt = Date.now() + 15 * 60_000;
+      }
+      if (attempt.count >= 8) return res.status(429).json(fail("RATE_LIMITED", "Too many authentication attempts."));
+      const found = await authStore.findUserByEmail(email);
+      if (!found || !(await verifyPassword(String(req.body?.password || ""), found.passwordHash))) {
+        attempt.count++;
+        authAttempts.set(email, attempt);
+        return res.status(401).json(fail("INVALID_CREDENTIALS", "Invalid email or password."));
+      }
+      authAttempts.delete(email);
+      return res.json(ok(await issueSession(found, req, res)));
+    })
+  );
+  app.post(
+    "/api/v1/auth/logout",
+    asyncRoute(async (req, res) => {
+      const sessionId = cookie(req, "splitease.sid");
+      const auth = await currentUser(req);
+      if (authRequired && auth && req.header("x-csrf-token") !== auth.session.csrfToken)
+        return res.status(403).json(fail("CSRF_FAILED", "A valid CSRF token is required."));
+      if (sessionId && authStore) await authStore.deleteSession(sessionId);
+      res.setHeader("Set-Cookie", "splitease.sid=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax");
+      return res.json(ok({ loggedOut: true }));
+    })
+  );
+  app.get(
+    "/api/v1/auth/me",
+    asyncRoute(async (req, res) => {
+      const auth = await currentUser(req);
+      if (!auth?.user) return res.status(401).json(fail("UNAUTHENTICATED", "Authentication is required."));
+      return res.json(ok({ user: auth.user, csrfToken: auth.session.csrfToken }));
+    })
+  );
+  if (authRequired) app.use("/api/v1", requireAuth, csrf);
   app.get("/api/health", (_req, res) => res.json(ok({ status: "ok" })));
   app.get("/api/ready", (_req, res) => res.status(200).json(ok({ database: "ready" })));
   if (process.env.TEST_MODE === "1" && repositories.reset)
@@ -112,4 +205,21 @@ export function createApiApp(repositories: Repositories, origins: string[] = [])
       );
   });
   return app;
+}
+
+async function issueSession(
+  user: { id: string; email: string; displayName: string; createdAt: string },
+  req: express.Request,
+  res: express.Response
+) {
+  const store = (req.app as any).authStore as AuthStore | undefined;
+  if (!store) throw new Error("Authentication storage is unavailable.");
+  const csrfToken = newToken();
+  const session = await store.createSession(user.id, csrfToken, Date.now() + SESSION_TTL_MS);
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader("Set-Cookie", [
+    `splitease.sid=${session.id}; Max-Age=${SESSION_TTL_MS / 1000}; Path=/; HttpOnly; SameSite=Lax${secure}`,
+    `splitease.csrf=${csrfToken}; Max-Age=${SESSION_TTL_MS / 1000}; Path=/; SameSite=Lax${secure}`,
+  ]);
+  return { user, csrfToken };
 }

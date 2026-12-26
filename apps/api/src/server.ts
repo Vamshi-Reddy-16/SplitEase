@@ -2,12 +2,14 @@ import "dotenv/config";
 import mongoose from "mongoose";
 import { createApiApp } from "./app.js";
 import { MemoryRepositories, mongoRepositories } from "./repositories.js";
+import { MemoryAuthStore, mongoAuthStore } from "./auth.js";
 
 const port = Number(process.env.PORT || 3001);
 const demo = process.env.DEMO_MODE === "1";
 const skipDatabase = process.env.SKIP_DATABASE === "1";
 if (process.env.NODE_ENV === "production" && demo) throw new Error("DEMO_MODE is not allowed in production.");
 const repositories = demo ? new MemoryRepositories(true) : skipDatabase ? new MemoryRepositories() : mongoRepositories;
+const authStore = demo || skipDatabase ? new MemoryAuthStore() : mongoAuthStore;
 const start = async () => {
   if (!demo && !skipDatabase) {
     if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required unless SKIP_DATABASE=1.");
@@ -18,7 +20,8 @@ const start = async () => {
     (process.env.CORS_ORIGINS || `http://localhost:${port}`)
       .split(",")
       .map((value) => value.trim())
-      .filter(Boolean)
+      .filter(Boolean),
+    { authStore, authRequired: process.env.AUTH_REQUIRED !== "0" }
   );
   const server = app.listen(port, () => console.log(`SplitEase API listening on ${port}${demo ? " (demo mode)" : ""}`));
   const shutdown = async () => {

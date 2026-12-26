@@ -8,30 +8,32 @@ Phase 0 and Phase 1 remain verified in Git history. Atlas DNS previously failed 
 
 ## Phase matrix
 
-| Phase                                | Status                             | Evidence / limitation                                                                                                                                                                                    |
-| ------------------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2 — Identity and authorization       | NOT IMPLEMENTED                    | Requires a reviewed persistent session/user design and isolated integration environment. No insecure client-only auth is being introduced.                                                               |
-| 3 — Deterministic financial engine   | IMPLEMENTED BUT PARTIALLY VERIFIED | Minor-unit primitives, equal/exact/percentage/weighted strategies, reconciliation, deterministic tie-breaking, and 1,000 seeded scenarios are implemented. Legacy migration and ledger mutations remain. |
-| 4 — Expense and settlement workflows | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 equal-split workflow exists; audited adjustments, partial settlements, recurrence, and activity timeline remain.                                                                                 |
-| 5 — AI receipts                      | NOT IMPLEMENTED                    | No authorized Gemini credential or private receipt-storage service is configured.                                                                                                                        |
-| 6 — Assistant                        | NOT IMPLEMENTED                    | Depends on identity, authorization, and a bounded AI provider.                                                                                                                                           |
-| 7 — ML                               | NOT IMPLEMENTED                    | No approved dataset or measured experiment artifacts exist.                                                                                                                                              |
-| 8 — Premium UX                       | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 responsive light/dark product shell exists; later feature pages do not.                                                                                                                          |
-| 9 — Security/reliability             | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 headers, validation, audit, and isolated tests exist; auth/ledger/file-upload threat surface remains.                                                                                            |
-| 10 — Deployment/release candidate    | IMPLEMENTED BUT PARTIALLY VERIFIED | CI, workspace builds, and local browser verification exist; no public deployment or stable release tag.                                                                                                  |
+| Phase                                | Status                             | Evidence / limitation                                                                                                                                                                                                                                                                        |
+| ------------------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2 — Identity and authorization       | IMPLEMENTED BUT PARTIALLY VERIFIED | Versioned registration/login/logout/me endpoints, scrypt password hashing, server-side sessions, HttpOnly cookies, CSRF checks, auth rate limiting, and isolated auth tests are implemented. Group membership roles, invitations, protected legacy routes, and browser-auth workflow remain. |
+| 3 — Deterministic financial engine   | IMPLEMENTED BUT PARTIALLY VERIFIED | Minor-unit primitives, equal/exact/percentage/weighted strategies, reconciliation, deterministic tie-breaking, and 1,000 seeded scenarios are implemented. Legacy migration and ledger mutations remain.                                                                                     |
+| 4 — Expense and settlement workflows | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 equal-split workflow exists; audited adjustments, partial settlements, recurrence, and activity timeline remain.                                                                                                                                                                     |
+| 5 — AI receipts                      | NOT IMPLEMENTED                    | No authorized Gemini credential or private receipt-storage service is configured.                                                                                                                                                                                                            |
+| 6 — Assistant                        | NOT IMPLEMENTED                    | Depends on identity, authorization, and a bounded AI provider.                                                                                                                                                                                                                               |
+| 7 — ML                               | NOT IMPLEMENTED                    | No approved dataset or measured experiment artifacts exist.                                                                                                                                                                                                                                  |
+| 8 — Premium UX                       | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 responsive light/dark product shell exists; later feature pages do not.                                                                                                                                                                                                              |
+| 9 — Security/reliability             | IMPLEMENTED BUT PARTIALLY VERIFIED | Phase 1 headers, validation, audit, and isolated tests exist; auth/ledger/file-upload threat surface remains.                                                                                                                                                                                |
+| 10 — Deployment/release candidate    | IMPLEMENTED BUT PARTIALLY VERIFIED | CI, workspace builds, and local browser verification exist; no public deployment or stable release tag.                                                                                                                                                                                      |
 
 ## Current implementation plan
 
-1. Add deterministic minor-unit domain primitives without changing existing MongoDB documents.
-2. Add seeded reconciliation and allocation tests, including 1,000 scenarios.
-3. Add migration inventory/dry-run tooling without touching Atlas.
-4. Re-run all Phase 1 gates and document exact results.
-5. Only then evaluate secure identity and authorization as a separate, reviewable change.
+1. Integrate minor-unit domain primitives into versioned financial API workflows without changing existing MongoDB documents.
+2. Add audited ledger mutations, idempotency, and migration dry-run tooling without touching Atlas.
+3. Complete group membership, invitation, and browser-auth flows.
+4. Add isolated receipt, assistant, ML, and deployment capabilities only where locally verifiable.
 
 ## Latest verification
 
 - Domain typecheck: passed.
 - Domain tests: 4 passed, including 1,000 seeded allocation scenarios.
+- API typecheck: passed.
+- API tests: 3 passed, including registration/session/CSRF/logout security coverage.
+- Auth implementation: local memory store verified; MongoDB adapter implemented but not live-verified.
 - Live Atlas: not accessed; previous DNS failure remains unresolved.
 
 ## Security considerations
@@ -39,7 +41,8 @@ Phase 0 and Phase 1 remain verified in Git history. Atlas DNS previously failed 
 - No credentials are printed or committed.
 - No live Atlas data is read or migrated.
 - Existing floating-point records are not silently rewritten.
-- AI and authentication are not represented as available functionality.
+- New auth storage is isolated from legacy financial records; legacy routes still require a dedicated authorization migration before being exposed as authenticated resources.
+- AI and ML are not represented as available functionality.
 
 ## External blockers
 

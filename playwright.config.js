@@ -13,7 +13,7 @@ module.exports = defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "SKIP_DATABASE=1 TEST_MODE=1 CORS_ORIGINS=http://127.0.0.1:4174 npm run dev",
+    command: "SKIP_DATABASE=1 TEST_MODE=1 AUTH_REQUIRED=0 CORS_ORIGINS=http://127.0.0.1:4174 npm run dev",
     url: "http://127.0.0.1:4174",
     reuseExistingServer: false,
     timeout: 15000,

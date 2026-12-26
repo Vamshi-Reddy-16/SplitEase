@@ -9,6 +9,8 @@ module.exports = [
       "**/dist/**",
       "apps/web/postcss.config.js",
       "apps/web/tailwind.config.js",
+      "public/css/style 2.css",
+      "public/js/app 2.js",
     ],
   },
   {

@@ -5,7 +5,7 @@ import { MemoryRepositories } from "../src/repositories.js";
 import { once } from "node:events";
 
 test("v1 API creates a group, expense, and authoritative summary", async () => {
-  const server = createApiApp(new MemoryRepositories()).listen(0);
+  const server = createApiApp(new MemoryRepositories(), [], { authRequired: false }).listen(0);
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");
