@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   CircleDollarSign,
+  FileScan,
   LayoutDashboard,
   Menu,
   Moon,
@@ -73,6 +74,10 @@ function Shell({ children }: { children: React.ReactNode }) {
           <NavLink to="/assistant" onClick={() => setOpen(false)}>
             <CircleDollarSign size={18} />
             Assistant
+          </NavLink>
+          <NavLink to="/receipts" onClick={() => setOpen(false)}>
+            <FileScan size={18} />
+            Receipt studio
           </NavLink>
         </nav>
         <div className="sidebar-foot">
@@ -501,7 +506,7 @@ function GroupDetails() {
         {members.data?.memberships.map((member) => (
           <div className="expense-row" key={member.id}>
             <div>
-              <strong>{member.userId}</strong>
+              <strong>{member.displayName}</strong>
               <small>{member.role}</small>
             </div>
             <select
@@ -511,11 +516,10 @@ function GroupDetails() {
             >
               <option value="member">Member</option>
               <option value="administrator">Administrator</option>
-              <option value="owner">Owner</option>
             </select>
             <button
               className="text-link"
-              onClick={() => removeMutation.mutate({ userId: member.userId, memberName: member.userId })}
+              onClick={() => removeMutation.mutate({ userId: member.userId, memberName: member.displayName })}
               disabled={member.role === "owner"}
             >
               Remove
@@ -876,6 +880,74 @@ function Assistant() {
     </>
   );
 }
+function ReceiptStudio() {
+  const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const [groupName, setGroupName] = useState("");
+  const [result, setResult] = useState<any>(null);
+  const upload = useMutation({ mutationFn: api.uploadReceipt, onSuccess: setResult });
+  const group = groupName || groups.data?.[0]?.name || "";
+  const onFile = (file: File) => {
+    if (!file.type || !["image/jpeg", "image/png", "application/pdf"].includes(file.type)) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const encoded = String(reader.result).split(",")[1] || "";
+      upload.mutate({
+        groupName: group,
+        filename: file.name,
+        mimeType: file.type,
+        contentBase64: encoded,
+        provider: "fixture",
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">RECEIPT INTELLIGENCE</span>
+          <h2>Receipt studio</h2>
+          <p>Upload privately, review extraction, then decide what becomes a financial record.</p>
+        </div>
+      </div>
+      <section className="panel">
+        <label>
+          Group
+          <select value={group} onChange={(event) => setGroupName(event.target.value)}>
+            {groups.data?.map((item) => (
+              <option key={item.id} value={item.name}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="upload-zone">
+          Receipt image or PDF
+          <input
+            type="file"
+            accept="image/jpeg,image/png,application/pdf"
+            onChange={(event) => event.target.files?.[0] && onFile(event.target.files[0])}
+          />
+        </label>
+        {upload.isPending && <Loading />}
+        {upload.isError && <ErrorState message={upload.error.message} retry={() => undefined} />}
+        {result && (
+          <div className="split-preview">
+            <strong>{result.extraction?.merchant || "Receipt ready for review"}</strong>
+            <br />
+            {result.extraction?.receipt_date || "Date unknown"} · {result.extraction?.currency || "INR"}{" "}
+            {result.extraction?.total_minor ?? "—"} minor units
+            <br />
+            <small>
+              Provider: {result.extraction?.provenance || "fixture"}. No expense is created until a human confirms the
+              reviewed draft.
+            </small>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
 export default function App() {
   return (
     <AuthGate>
@@ -888,6 +960,7 @@ export default function App() {
           <Route path="/balances" element={<SimpleBalances />} />
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/assistant" element={<Assistant />} />
+          <Route path="/receipts" element={<ReceiptStudio />} />
         </Routes>
       </Shell>
     </AuthGate>

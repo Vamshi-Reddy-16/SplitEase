@@ -143,6 +143,44 @@ test("settlements are bookkeeping records with confirmation and reversal", async
   assert.equal((await confirmed.json()).data.status, "confirmed");
   const reversed = await fetch(`${base}/api/v1/settlements/${settlement.data.id}/reverse`, { method: "POST" });
   assert.equal((await reversed.json()).data.status, "reversed");
+  const expense = await fetch(
+    `${base}/api/v1/precise-expenses`,
+    json({
+      groupName: "Settle",
+      description: "Dinner",
+      amountMinor: "10000",
+      currency: "INR",
+      payer: "A",
+      splitAmong: ["A", "B"],
+      strategy: "equal",
+      idempotencyKey: "settle-expense-1",
+    })
+  );
+  assert.equal(expense.status, 201);
+  const partial = await fetch(
+    `${base}/api/v1/settlements`,
+    json({
+      groupName: "Settle",
+      currency: "INR",
+      from: "B",
+      to: "A",
+      amountMinor: "4000",
+      idempotencyKey: "settlement-partial",
+    })
+  );
+  assert.equal(partial.status, 201);
+  const excessive = await fetch(
+    `${base}/api/v1/settlements`,
+    json({
+      groupName: "Settle",
+      currency: "INR",
+      from: "B",
+      to: "A",
+      amountMinor: "2000",
+      idempotencyKey: "settlement-excessive",
+    })
+  );
+  assert.equal(excessive.status, 409);
   server.close();
 });
 

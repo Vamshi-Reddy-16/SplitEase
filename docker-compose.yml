@@ -30,6 +30,8 @@ services:
       MONGODB_URI: mongodb://mongo:27017/splitease?replicaSet=rs0
       CORS_ORIGINS: http://localhost
       AUTH_REQUIRED: "1"
+      AI_SERVICE_URL: http://ai:8000
+      AI_SERVICE_TOKEN: ${SPLITEASE_INTERNAL_TOKEN:-local-compose-only}
     depends_on:
       mongo-init:
         condition: service_completed_successfully
@@ -51,6 +53,7 @@ services:
       dockerfile: Dockerfile
     environment:
       SPLITEASE_RECEIPT_STORAGE: /service/data/receipts
+      SPLITEASE_INTERNAL_TOKEN: ${SPLITEASE_INTERNAL_TOKEN:-local-compose-only}
     volumes:
       - splitease-receipts:/service/data/receipts
 

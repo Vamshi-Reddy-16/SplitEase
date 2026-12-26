@@ -7,6 +7,7 @@ import type {
   Activity,
   Notification,
   RecurringExpense,
+  ReceiptRecord,
   Expense,
   Group,
   PreciseExpense,
@@ -64,6 +65,13 @@ export interface Repositories {
     toggle(id: string, paused: boolean): Promise<RecurringExpense | null>;
     advance(id: string): Promise<RecurringExpense | null>;
   };
+  receipts: {
+    list(groupId: string, ownerId: string): Promise<ReceiptRecord[]>;
+    create(record: Omit<ReceiptRecord, "id" | "createdAt">): Promise<ReceiptRecord>;
+    findById(id: string, groupId: string, ownerId: string): Promise<ReceiptRecord | null>;
+    findByHash(contentHash: string, groupId: string, ownerId: string): Promise<ReceiptRecord | null>;
+    remove(id: string, groupId: string, ownerId: string): Promise<ReceiptRecord | null>;
+  };
 }
 
 const now = () => new Date().toISOString();
@@ -93,6 +101,7 @@ export class MemoryRepositories implements Repositories {
     this.activityData = [];
     this.notificationsData = [];
     this.recurringData = [];
+    this.receiptsData = [];
   }
   groups = {
     list: async (ownerId?: string) => this.groupsData.filter((group) => !ownerId || group.ownerId === ownerId),
@@ -254,6 +263,30 @@ export class MemoryRepositories implements Repositories {
       return value;
     },
   };
+  private receiptsData: ReceiptRecord[] = [];
+  receipts = {
+    list: async (groupId: string, ownerId: string) =>
+      this.receiptsData.filter((record) => record.groupId === groupId && record.ownerId === ownerId),
+    create: async (record: Omit<ReceiptRecord, "id" | "createdAt">) => {
+      const value = { id: crypto.randomUUID(), ...record, createdAt: now() };
+      this.receiptsData.push(value);
+      return value;
+    },
+    findById: async (id: string, groupId: string, ownerId: string) =>
+      this.receiptsData.find(
+        (record) => record.id === id && record.groupId === groupId && record.ownerId === ownerId
+      ) ?? null,
+    findByHash: async (contentHash: string, groupId: string, ownerId: string) =>
+      this.receiptsData.find(
+        (record) => record.contentHash === contentHash && record.groupId === groupId && record.ownerId === ownerId
+      ) ?? null,
+    remove: async (id: string, groupId: string, ownerId: string) => {
+      const index = this.receiptsData.findIndex(
+        (record) => record.id === id && record.groupId === groupId && record.ownerId === ownerId
+      );
+      return index < 0 ? null : (this.receiptsData.splice(index, 1)[0] ?? null);
+    },
+  };
 }
 
 const groupModel: any =
@@ -368,6 +401,25 @@ const recurringModel: any =
       { timestamps: true, collection: "recurring_expenses" }
     )
   );
+const receiptModel: any =
+  mongoose.models.SplitEaseReceipt ||
+  mongoose.model<any>(
+    "SplitEaseReceipt",
+    new Schema(
+      {
+        groupId: String,
+        ownerId: String,
+        contentHash: String,
+        filename: String,
+        mimeType: String,
+        receiptId: String,
+        status: String,
+        provider: String,
+        error: String,
+      },
+      { timestamps: true, collection: "receipts" }
+    )
+  );
 preciseExpenseModel.schema.index({ ownerId: 1, groupId: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
 const map = (value: any) => ({
   id: String(value._id),
@@ -468,6 +520,22 @@ export const mongoRepositories: Repositories = {
       value.nextOccurrence = current.toISOString();
       await value.save();
       return map(value);
+    },
+  },
+  receipts: {
+    list: async (groupId, ownerId) => (await receiptModel.find({ groupId, ownerId }).sort({ createdAt: -1 })).map(map),
+    create: async (record) => map(await receiptModel.create(record)),
+    findById: async (id, groupId, ownerId) => {
+      const value = await receiptModel.findOne({ _id: id, groupId, ownerId });
+      return value ? map(value) : null;
+    },
+    findByHash: async (contentHash, groupId, ownerId) => {
+      const value = await receiptModel.findOne({ contentHash, groupId, ownerId });
+      return value ? map(value) : null;
+    },
+    remove: async (id, groupId, ownerId) => {
+      const value = await receiptModel.findOneAndDelete({ _id: id, groupId, ownerId });
+      return value ? map(value) : null;
     },
   },
 };

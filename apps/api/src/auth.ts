@@ -33,6 +33,7 @@ export interface AuthStore {
   removeMembership(groupId: string, userId: string): Promise<Membership | null>;
   createInvitation(groupId: string, inviterId: string, tokenHash: string, expiresAt: number): Promise<Invitation>;
   findInvitation(tokenHash: string): Promise<Invitation | null>;
+  findInvitationById(id: string): Promise<Invitation | null>;
   acceptInvitation(id: string, userId: string): Promise<Invitation | null>;
   revokeInvitation(id: string): Promise<void>;
 }
@@ -162,6 +163,9 @@ export class MemoryAuthStore implements AuthStore {
         (invitation) => invitation.tokenHash === tokenHash && !invitation.revokedAt && invitation.expiresAt > Date.now()
       ) ?? null
     );
+  }
+  async findInvitationById(id: string) {
+    return this.invitations.get(id) ?? null;
   }
   async acceptInvitation(id: string, userId: string) {
     const invitation = this.invitations.get(id);
@@ -344,6 +348,20 @@ export const mongoAuthStore: AuthStore = {
           inviterId: value.inviterId,
           tokenHash: value.tokenHash,
           expiresAt: new Date(value.expiresAt).getTime(),
+        }
+      : null;
+  },
+  findInvitationById: async (id) => {
+    const value = await invitationModel.findById(id).lean();
+    return value
+      ? {
+          id: String(value._id),
+          groupId: value.groupId,
+          inviterId: value.inviterId,
+          tokenHash: value.tokenHash,
+          expiresAt: new Date(value.expiresAt).getTime(),
+          revokedAt: value.revokedAt?.toISOString(),
+          acceptedBy: value.acceptedBy,
         }
       : null;
   },

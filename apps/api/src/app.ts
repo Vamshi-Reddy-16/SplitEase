@@ -275,13 +275,138 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       return res.json(ok(answerAuthorizedQuestion(message, group, await repositories.expenses.list(group.name))));
     })
   );
+  router.post(
+    "/receipts",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.body?.groupName || ""));
+      const ownerId = authenticatedUserId(req);
+      const filename = String(req.body?.filename || "");
+      const mimeType = String(req.body?.mimeType || "");
+      const contentBase64 = String(req.body?.contentBase64 || "");
+      if (!group || !ownerId) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      if (!filename || !["image/jpeg", "image/png", "application/pdf"].includes(mimeType))
+        return res.status(415).json(fail("UNSUPPORTED_RECEIPT", "Only JPEG, PNG, and PDF receipts are accepted."));
+      if (contentBase64.length > 14_000_000)
+        return res.status(413).json(fail("RECEIPT_TOO_LARGE", "Receipt exceeds the upload limit."));
+      let content: Buffer;
+      try {
+        content = Buffer.from(contentBase64, "base64");
+      } catch {
+        return res.status(400).json(fail("INVALID_RECEIPT", "Receipt content is not valid base64."));
+      }
+      const contentHash = createHash("sha256").update(content).digest("hex");
+      const prior = await repositories.receipts.findByHash(contentHash, group.id, ownerId);
+      if (prior) return res.status(200).json(ok({ record: prior, duplicate: true }));
+      const serviceToken = process.env.AI_SERVICE_TOKEN;
+      if (process.env.NODE_ENV === "production" && !serviceToken)
+        return res.status(503).json(fail("AI_BOUNDARY_UNCONFIGURED", "Receipt service trust is not configured."));
+      let serviceResponse: Response;
+      try {
+        serviceResponse = await fetch(`${process.env.AI_SERVICE_URL || "http://127.0.0.1:8000"}/v1/receipts/extract`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(serviceToken ? { "x-splitease-service-token": serviceToken } : {}),
+          },
+          body: JSON.stringify({
+            filename,
+            mime_type: mimeType,
+            content_base64: contentBase64,
+            provider: String(req.body?.provider || "fixture"),
+          }),
+        });
+      } catch {
+        return res.status(503).json(fail("RECEIPT_SERVICE_UNAVAILABLE", "Receipt processing service is unavailable."));
+      }
+      const payload = await serviceResponse.json().catch(() => ({}));
+      if (!serviceResponse.ok)
+        return res
+          .status(serviceResponse.status >= 500 ? 503 : serviceResponse.status)
+          .json(fail("RECEIPT_PROCESSING_FAILED", payload.detail || "Receipt processing failed."));
+      const record = await repositories.receipts.create({
+        groupId: group.id,
+        ownerId,
+        contentHash,
+        filename,
+        mimeType,
+        receiptId: payload.receipt_id,
+        status: "ready",
+        provider: String(req.body?.provider || "fixture"),
+      });
+      await recordActivity(req, group.id, "receipt.processed", `Receipt processed: ${filename}`, record.id);
+      return res
+        .status(201)
+        .json(ok({ record, extraction: payload.extraction, duplicate: Boolean(payload.duplicate) }));
+    })
+  );
+  router.get(
+    "/groups/:name/receipts",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      const ownerId = authenticatedUserId(req);
+      if (!group || !ownerId) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      return res.json(ok(await repositories.receipts.list(group.id, ownerId)));
+    })
+  );
+  router.get(
+    "/groups/:name/receipts/:id/content",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      const ownerId = authenticatedUserId(req);
+      const record =
+        group && ownerId ? await repositories.receipts.findById(String(req.params.id), group.id, ownerId) : null;
+      if (!record) return res.status(404).json(fail("RECEIPT_NOT_FOUND", "Receipt not found."));
+      const token = process.env.AI_SERVICE_TOKEN;
+      try {
+        const response = await fetch(
+          `${process.env.AI_SERVICE_URL || "http://127.0.0.1:8000"}/v1/receipts/${encodeURIComponent(record.receiptId)}/content`,
+          { headers: token ? { "x-splitease-service-token": token } : {} }
+        );
+        if (!response.ok) return res.status(404).json(fail("RECEIPT_NOT_FOUND", "Receipt content not found."));
+        res.setHeader("content-type", record.mimeType);
+        return res.send(Buffer.from(await response.arrayBuffer()));
+      } catch {
+        return res.status(503).json(fail("RECEIPT_SERVICE_UNAVAILABLE", "Receipt storage is unavailable."));
+      }
+    })
+  );
+  router.delete(
+    "/groups/:name/receipts/:id",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      const ownerId = authenticatedUserId(req);
+      if (!group || !ownerId) return res.status(404).json(fail("RECEIPT_NOT_FOUND", "Receipt not found."));
+      const record = await repositories.receipts.remove(String(req.params.id), group.id, ownerId);
+      if (!record) return res.status(404).json(fail("RECEIPT_NOT_FOUND", "Receipt not found."));
+      const token = process.env.AI_SERVICE_TOKEN;
+      try {
+        await fetch(
+          `${process.env.AI_SERVICE_URL || "http://127.0.0.1:8000"}/v1/receipts/${encodeURIComponent(record.receiptId)}`,
+          { method: "DELETE", headers: token ? { "x-splitease-service-token": token } : {} }
+        );
+      } catch {
+        /* metadata deletion remains scoped and safe */
+      }
+      return res.json(ok({ deleted: true }));
+    })
+  );
   router.get(
     "/groups/:name/members",
     asyncRoute(async (req, res) => {
       const group = await accessibleGroup(req, String(req.params.name));
       if (!group || !authStore) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
       const memberships = await authStore.listMembershipsForGroup(group.id);
-      return res.json(ok({ groupId: group.id, memberships }));
+      return res.json(
+        ok({
+          groupId: group.id,
+          memberships: await Promise.all(
+            memberships.map(async (membership) => ({
+              ...membership,
+              displayName: (await authStore.findUserById(membership.userId))?.displayName || membership.userId,
+            }))
+          ),
+        })
+      );
     })
   );
   router.patch(
@@ -362,6 +487,19 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       return res.status(201).json(ok({ membership }));
     })
   );
+  router.post(
+    "/invitations/:id/revoke",
+    asyncRoute(async (req, res) => {
+      const invitationId = String(req.params.id);
+      const current = authenticatedUserId(req);
+      if (!authStore || !current) return res.status(404).json(fail("INVITATION_NOT_FOUND", "Invitation not found."));
+      const invitation = await authStore.findInvitationById(invitationId);
+      if (!invitation || !(await canManageGroup(req, invitation.groupId)))
+        return res.status(404).json(fail("INVITATION_NOT_FOUND", "Invitation not found."));
+      await authStore.revokeInvitation(invitationId);
+      return res.json(ok({ revoked: true }));
+    })
+  );
   router.get(
     "/groups/:name/activity",
     asyncRoute(async (req, res) => {
@@ -424,6 +562,57 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       const item = (await repositories.recurring.list(group.id)).find((entry) => entry.id === String(req.params.id));
       if (!item) return res.status(404).json(fail("RECURRING_NOT_FOUND", "Recurring expense not found."));
       return res.json(ok(await repositories.recurring.toggle(item.id, Boolean(req.body?.paused))));
+    })
+  );
+  router.post(
+    "/groups/:name/recurring/:id/generate",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      const item =
+        group && (await repositories.recurring.list(group.id)).find((entry) => entry.id === String(req.params.id));
+      if (!group || !item) return res.status(404).json(fail("RECURRING_NOT_FOUND", "Recurring expense not found."));
+      if (item.pausedAt)
+        return res
+          .status(409)
+          .json(fail("RECURRING_PAUSED", "Resume the recurring expense before generating an occurrence."));
+      const input: any = {
+        groupName: group.name,
+        description: item.description,
+        amountMinor: item.amountMinor,
+        currency: item.currency,
+        payer: item.payer,
+        splitAmong: item.splitAmong,
+        strategy: "equal",
+        idempotencyKey: `recurring-${item.id}-${item.nextOccurrence}`,
+      };
+      const total = BigInt(item.amountMinor);
+      const allocations = splitEqual(total, item.splitAmong).map((allocation) => ({
+        member: allocation.member,
+        amountMinor: allocation.amountMinor.toString(),
+      }));
+      const existing = await repositories.preciseExpenses.findByIdempotencyKey(
+        input.idempotencyKey,
+        authenticatedUserId(req),
+        group.id
+      );
+      const expense =
+        existing ||
+        (await repositories.preciseExpenses.create(
+          input,
+          allocations,
+          authenticatedUserId(req),
+          group.id,
+          createHash("sha256").update(JSON.stringify(input)).digest("hex")
+        ));
+      await repositories.recurring.advance(item.id);
+      await recordActivity(
+        req,
+        group.id,
+        "recurring.generated",
+        `Recurring expense generated: ${item.description}`,
+        expense.id
+      );
+      return res.status(existing ? 200 : 201).json(ok(expense));
     })
   );
   router.get(
@@ -629,6 +818,26 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         return res
           .status(400)
           .json(fail("INVALID_SETTLEMENT_PARTIES", "Settlement parties must be distinct group members."));
+      const expenses = (await repositories.preciseExpenses.list(group.name)).filter(
+        (expense) => expense.currency === input.currency && !expense.reversedAt
+      );
+      if (expenses.length) {
+        const net = new Map(group.members.map((member) => [member, 0n]));
+        for (const expense of expenses) {
+          net.set(expense.payer, (net.get(expense.payer) || 0n) + BigInt(expense.amountMinor));
+          for (const allocation of expense.allocations)
+            net.set(allocation.member, (net.get(allocation.member) || 0n) - BigInt(allocation.amountMinor));
+        }
+        const active = (await repositories.settlements.list(group.id)).filter(
+          (item) => item.currency === input.currency && item.status !== "reversed"
+        );
+        const priorOutgoing = active
+          .filter((item) => item.from === input.from)
+          .reduce((sum, item) => sum + BigInt(item.amountMinor), 0n);
+        const outstanding = -(net.get(input.from) || 0n) - priorOutgoing;
+        if (outstanding <= 0n || BigInt(input.amountMinor) > outstanding)
+          return res.status(409).json(fail("OVER_SETTLEMENT", "Settlement exceeds the member's outstanding balance."));
+      }
       const ownerId = authenticatedUserId(req);
       const requestHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
       if (input.idempotencyKey) {

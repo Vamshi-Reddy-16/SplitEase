@@ -20,7 +20,9 @@ class FixtureReceiptProvider(ReceiptProvider):
 
     def extract(self, content: bytes, filename: str) -> ReceiptExtraction:
         try:
-            payload = json.loads(content.decode("utf-8"))
+            # Synthetic fixtures may carry a valid JPEG/PNG/PDF signature followed by JSON.
+            # This keeps the upload boundary signature-aware while remaining deterministic.
+            payload = json.loads(content[content.find(b"{"):].decode("utf-8"))
             return ReceiptExtraction.model_validate({**payload, "provenance": "fixture"})
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             raise ValueError("Fixture receipts must contain a valid synthetic JSON extraction fixture.") from exc

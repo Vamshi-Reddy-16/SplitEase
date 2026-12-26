@@ -115,6 +115,19 @@ export const recurringExpenseSchema = z.object({
 export const createRecurringExpenseSchema = recurringExpenseSchema
   .omit({ id: true, groupId: true, createdAt: true, pausedAt: true, nextOccurrence: true })
   .extend({ startDate: z.string().optional() });
+export const receiptRecordSchema = z.object({
+  id: z.string(),
+  groupId: z.string(),
+  ownerId: z.string(),
+  contentHash: z.string(),
+  filename: z.string(),
+  mimeType: z.string(),
+  receiptId: z.string(),
+  status: z.enum(["processing", "ready", "failed"]),
+  provider: z.string(),
+  createdAt: z.string(),
+  error: z.string().optional(),
+});
 export const groupSummarySchema = z.object({
   group: groupSchema,
   expenses: z.array(expenseSchema),
@@ -140,6 +153,7 @@ export type Activity = z.infer<typeof activitySchema>;
 export type Notification = z.infer<typeof notificationSchema>;
 export type RecurringExpense = z.infer<typeof recurringExpenseSchema>;
 export type CreateRecurringExpenseInput = z.infer<typeof createRecurringExpenseSchema>;
+export type ReceiptRecord = z.infer<typeof receiptRecordSchema>;
 export type GroupSummary = z.infer<typeof groupSummarySchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiSuccess<T> = { success: true; data: T };

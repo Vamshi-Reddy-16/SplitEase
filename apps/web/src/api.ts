@@ -73,7 +73,7 @@ export const api = {
       body: JSON.stringify({ groupName, message, action }),
     }),
   members: (groupName: string) =>
-    request<{ groupId: string; memberships: Array<{ id: string; userId: string; role: string }> }>(
+    request<{ groupId: string; memberships: Array<{ id: string; userId: string; displayName: string; role: string }> }>(
       `/groups/${encodeURIComponent(groupName)}/members`
     ),
   invite: (groupName: string, days = 7) =>
@@ -100,4 +100,14 @@ export const api = {
     }),
   notifications: () => request<any[]>("/notifications"),
   readNotification: (id: string) => request<any>(`/notifications/${id}/read`, { method: "POST" }),
+  receipts: (groupName: string) => request<any[]>(`/groups/${encodeURIComponent(groupName)}/receipts`),
+  uploadReceipt: (input: {
+    groupName: string;
+    filename: string;
+    mimeType: string;
+    contentBase64: string;
+    provider?: string;
+  }) => request<any>("/receipts", { method: "POST", body: JSON.stringify(input) }),
+  deleteReceipt: (groupName: string, id: string) =>
+    request<any>(`/groups/${encodeURIComponent(groupName)}/receipts/${id}`, { method: "DELETE" }),
 };
