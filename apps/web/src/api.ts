@@ -72,6 +72,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ groupName, message, action }),
     }),
+  confirmAssistantDraft: (groupName: string, draft: Record<string, any>) =>
+    request<Record<string, any>>("/assistant/confirm", { method: "POST", body: JSON.stringify({ groupName, draft }) }),
   members: (groupName: string) =>
     request<{ groupId: string; memberships: Array<{ id: string; userId: string; displayName: string; role: string }> }>(
       `/groups/${encodeURIComponent(groupName)}/members`

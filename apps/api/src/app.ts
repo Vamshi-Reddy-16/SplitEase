@@ -276,6 +276,69 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
     })
   );
   router.post(
+    "/assistant/confirm",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.body?.groupName || ""));
+      const draft = req.body?.draft || {};
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      const participants = Array.isArray(draft.participants) ? draft.participants.map(String) : [];
+      if (
+        !draft.description ||
+        !draft.amountMinor ||
+        !group.members.includes(String(draft.payer)) ||
+        participants.length < 1 ||
+        participants.some((member: string) => !group.members.includes(member))
+      )
+        return res
+          .status(400)
+          .json(fail("INVALID_ASSISTANT_DRAFT", "The draft must be reviewed with a valid payer and participants."));
+      const input: any = {
+        groupName: group.name,
+        description: String(draft.description),
+        amountMinor: String(draft.amountMinor),
+        currency: String(draft.currency || "INR"),
+        payer: String(draft.payer),
+        splitAmong: participants,
+        strategy: "equal",
+        idempotencyKey: String(
+          req.body?.idempotencyKey || `assistant-${createHash("sha256").update(JSON.stringify(draft)).digest("hex")}`
+        ),
+      };
+      const parsed = createPreciseExpenseSchema.safeParse(input);
+      if (!parsed.success)
+        return res
+          .status(400)
+          .json(fail("INVALID_ASSISTANT_DRAFT", parsed.error.issues[0]?.message || "Invalid draft."));
+      const ownerId = authenticatedUserId(req);
+      const requestHash = createHash("sha256").update(JSON.stringify(parsed.data)).digest("hex");
+      const existing = await repositories.preciseExpenses.findByIdempotencyKey(
+        parsed.data.idempotencyKey || "",
+        ownerId,
+        group.id
+      );
+      if (existing) return res.json(ok(existing));
+      const allocations = splitEqual(BigInt(parsed.data.amountMinor), parsed.data.splitAmong).map((allocation) => ({
+        member: allocation.member,
+        amountMinor: allocation.amountMinor.toString(),
+      }));
+      const expense = await repositories.preciseExpenses.create(
+        parsed.data,
+        allocations,
+        ownerId,
+        group.id,
+        requestHash
+      );
+      await recordActivity(
+        req,
+        group.id,
+        "assistant.expense_confirmed",
+        `Assistant draft confirmed: ${expense.description}`,
+        expense.id
+      );
+      return res.status(201).json(ok(expense));
+    })
+  );
+  router.post(
     "/receipts",
     asyncRoute(async (req, res) => {
       const group = await accessibleGroup(req, String(req.body?.groupName || ""));

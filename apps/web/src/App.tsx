@@ -827,7 +827,13 @@ function Assistant() {
   const [message, setMessage] = useState("");
   const [groupName, setGroupName] = useState("");
   const [result, setResult] = useState<any>(null);
-  const mutation = useMutation({ mutationFn: () => api.assistant(groupName || groups.data?.[0]?.name || "", message) });
+  const mutation = useMutation({
+    mutationFn: () => api.assistant(groupName || groups.data?.[0]?.name || "", message, "draft"),
+  });
+  const confirm = useMutation({
+    mutationFn: () => api.confirmAssistantDraft(groupName || groups.data?.[0]?.name || "", result.draft),
+    onSuccess: () => setResult(null),
+  });
   return (
     <>
       <div className="page-title">
@@ -874,6 +880,11 @@ function Assistant() {
             <strong>{result.answer || result.draft?.status}</strong>
             <br />
             {result.draft?.questions?.join(" ") || "Fixture mode · backend-authorized response"}
+            {result.draft?.status === "draft" && (
+              <button className="primary-button" onClick={() => confirm.mutate()} disabled={confirm.isPending}>
+                {confirm.isPending ? "Creating…" : "Confirm expense draft"}
+              </button>
+            )}
           </div>
         )}
       </section>
