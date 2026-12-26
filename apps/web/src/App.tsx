@@ -424,6 +424,18 @@ function Groups() {
 function GroupDetails() {
   const { name = "" } = useParams();
   const summary = useQuery({ queryKey: ["summary", name], queryFn: () => api.summary(name) });
+  const members = useQuery({ queryKey: ["members", name], queryFn: () => api.members(name), enabled: Boolean(name) });
+  const invite = useMutation({ mutationFn: () => api.invite(name) });
+  const client = useQueryClient();
+  const roleMutation = useMutation({
+    mutationFn: ({ userId, role }: { userId: string; role: string }) => api.changeRole(name, userId, role),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["members", name] }),
+  });
+  const removeMutation = useMutation({
+    mutationFn: ({ userId, memberName }: { userId: string; memberName: string }) =>
+      api.removeMember(name, userId, memberName),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["members", name] }),
+  });
   if (summary.isLoading) return <Loading />;
   if (summary.isError) return <ErrorState message={summary.error.message} retry={() => summary.refetch()} />;
   const data = summary.data!;
@@ -468,6 +480,48 @@ function GroupDetails() {
             </div>
           ))}
         </div>
+      </section>
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">MEMBERS</span>
+            <h3>Access and roles</h3>
+          </div>
+          <button className="secondary-button" onClick={() => invite.mutate()} disabled={invite.isPending}>
+            {invite.isPending ? "Creating link…" : "Create invite link"}
+          </button>
+        </div>
+        {invite.data && (
+          <div className="split-preview">
+            Invite link token: <code>{invite.data.inviteToken}</code>
+            <br />
+            <small>Share privately; expires {new Date(invite.data.expiresAt).toLocaleDateString()}.</small>
+          </div>
+        )}
+        {members.data?.memberships.map((member) => (
+          <div className="expense-row" key={member.id}>
+            <div>
+              <strong>{member.userId}</strong>
+              <small>{member.role}</small>
+            </div>
+            <select
+              value={member.role}
+              onChange={(event) => roleMutation.mutate({ userId: member.userId, role: event.target.value })}
+              disabled={member.role === "owner"}
+            >
+              <option value="member">Member</option>
+              <option value="administrator">Administrator</option>
+              <option value="owner">Owner</option>
+            </select>
+            <button
+              className="text-link"
+              onClick={() => removeMutation.mutate({ userId: member.userId, memberName: member.userId })}
+              disabled={member.role === "owner"}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
       </section>
     </>
   );

@@ -3,6 +3,10 @@ import type {
   CreateGroupInput,
   CreatePreciseExpenseInput,
   CreatePreciseSettlementInput,
+  CreateRecurringExpenseInput,
+  Activity,
+  Notification,
+  RecurringExpense,
   Expense,
   Group,
   PreciseExpense,
@@ -15,7 +19,9 @@ export interface Repositories {
   groups: {
     list(ownerId?: string): Promise<Group[]>;
     findByName(name: string, ownerId?: string): Promise<Group | null>;
+    findById(id: string): Promise<Group | null>;
     create(input: CreateGroupInput, ownerId?: string): Promise<Group>;
+    addMember(id: string, member: string): Promise<Group | null>;
   };
   expenses: { list(groupName?: string): Promise<Expense[]>; create(input: CreateExpenseInput): Promise<Expense> };
   preciseExpenses: {
@@ -43,6 +49,21 @@ export interface Repositories {
     confirm(id: string): Promise<PreciseSettlement | null>;
     reverse(id: string): Promise<PreciseSettlement | null>;
   };
+  activity: {
+    list(groupId: string): Promise<Activity[]>;
+    create(event: Omit<Activity, "id" | "createdAt">): Promise<Activity>;
+  };
+  notifications: {
+    list(userId: string): Promise<Notification[]>;
+    create(event: Omit<Notification, "id" | "createdAt" | "readAt">): Promise<Notification>;
+    markRead(id: string, userId: string): Promise<Notification | null>;
+  };
+  recurring: {
+    list(groupId: string): Promise<RecurringExpense[]>;
+    create(input: CreateRecurringExpenseInput, groupId: string): Promise<RecurringExpense>;
+    toggle(id: string, paused: boolean): Promise<RecurringExpense | null>;
+    advance(id: string): Promise<RecurringExpense | null>;
+  };
 }
 
 const now = () => new Date().toISOString();
@@ -69,16 +90,26 @@ export class MemoryRepositories implements Repositories {
     this.expensesData = [];
     this.preciseExpensesData = [];
     this.settlementsData = [];
+    this.activityData = [];
+    this.notificationsData = [];
+    this.recurringData = [];
   }
   groups = {
     list: async (ownerId?: string) => this.groupsData.filter((group) => !ownerId || group.ownerId === ownerId),
     findByName: async (name: string, ownerId?: string) =>
       this.groupsData.find((group) => group.name === name && (!ownerId || group.ownerId === ownerId)) ?? null,
+    findById: async (id: string) => this.groupsData.find((group) => group.id === id) ?? null,
     create: async (input: CreateGroupInput, ownerId?: string) => {
       if (this.groupsData.some((group) => group.name === input.name))
         throw Object.assign(new Error("Group name already exists."), { code: "GROUP_EXISTS" });
       const group = { id: crypto.randomUUID(), ...input, ownerId, createdAt: now() };
       this.groupsData.push(group);
+      return group;
+    },
+    addMember: async (id: string, member: string) => {
+      const group = this.groupsData.find((item) => item.id === id);
+      if (!group || group.members.includes(member)) return group ?? null;
+      group.members.push(member);
       return group;
     },
   };
@@ -168,9 +199,64 @@ export class MemoryRepositories implements Repositories {
       return settlement;
     },
   };
+  private activityData: Activity[] = [];
+  private notificationsData: Notification[] = [];
+  private recurringData: RecurringExpense[] = [];
+  activity = {
+    list: async (groupId: string) => this.activityData.filter((event) => event.groupId === groupId),
+    create: async (event: Omit<Activity, "id" | "createdAt">) => {
+      const value = { id: crypto.randomUUID(), ...event, createdAt: now() };
+      this.activityData.push(value);
+      return value;
+    },
+  };
+  notifications = {
+    list: async (userId: string) => this.notificationsData.filter((item) => item.userId === userId),
+    create: async (event: Omit<Notification, "id" | "createdAt" | "readAt">) => {
+      const value = { id: crypto.randomUUID(), ...event, readAt: null, createdAt: now() };
+      this.notificationsData.push(value);
+      return value;
+    },
+    markRead: async (id: string, userId: string) => {
+      const value = this.notificationsData.find((item) => item.id === id && item.userId === userId);
+      if (!value) return null;
+      value.readAt = now();
+      return value;
+    },
+  };
+  recurring = {
+    list: async (groupId: string) => this.recurringData.filter((item) => item.groupId === groupId),
+    create: async (input: CreateRecurringExpenseInput, groupId: string) => {
+      const value: RecurringExpense = {
+        id: crypto.randomUUID(),
+        groupId,
+        ...input,
+        nextOccurrence: input.startDate || now(),
+        createdAt: now(),
+      };
+      this.recurringData.push(value);
+      return value;
+    },
+    toggle: async (id: string, paused: boolean) => {
+      const value = this.recurringData.find((item) => item.id === id);
+      if (!value) return null;
+      value.pausedAt = paused ? now() : null;
+      return value;
+    },
+    advance: async (id: string) => {
+      const value = this.recurringData.find((item) => item.id === id);
+      if (!value || value.pausedAt) return value ?? null;
+      const current = new Date(value.nextOccurrence);
+      if (value.cadence === "daily") current.setUTCDate(current.getUTCDate() + 1);
+      else if (value.cadence === "weekly") current.setUTCDate(current.getUTCDate() + 7);
+      else current.setUTCMonth(current.getUTCMonth() + 1);
+      value.nextOccurrence = current.toISOString();
+      return value;
+    },
+  };
 }
 
-const groupModel =
+const groupModel: any =
   mongoose.models.GroupV1 ||
   mongoose.model<any>(
     "GroupV1",
@@ -237,6 +323,51 @@ const settlementModel: any =
     )
   );
 settlementModel.schema.index({ ownerId: 1, groupId: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
+const activityModel: any =
+  mongoose.models.SplitEaseActivity ||
+  mongoose.model<any>(
+    "SplitEaseActivity",
+    new Schema(
+      { groupId: String, actorId: String, type: String, message: String, entityId: String },
+      { timestamps: true, collection: "activity" }
+    )
+  );
+const notificationModel: any =
+  mongoose.models.SplitEaseNotification ||
+  mongoose.model<any>(
+    "SplitEaseNotification",
+    new Schema(
+      {
+        userId: String,
+        groupId: String,
+        actorId: String,
+        type: String,
+        message: String,
+        entityId: String,
+        readAt: Date,
+      },
+      { timestamps: true, collection: "notifications" }
+    )
+  );
+const recurringModel: any =
+  mongoose.models.SplitEaseRecurring ||
+  mongoose.model<any>(
+    "SplitEaseRecurring",
+    new Schema(
+      {
+        groupId: String,
+        description: String,
+        amountMinor: String,
+        currency: String,
+        payer: String,
+        splitAmong: [String],
+        cadence: String,
+        nextOccurrence: String,
+        pausedAt: Date,
+      },
+      { timestamps: true, collection: "recurring_expenses" }
+    )
+  );
 preciseExpenseModel.schema.index({ ownerId: 1, groupId: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
 const map = (value: any) => ({
   id: String(value._id),
@@ -251,7 +382,15 @@ export const mongoRepositories: Repositories = {
       const value = await groupModel.findOne({ name, ...(ownerId ? { ownerId } : {}) } as any);
       return value ? map(value) : null;
     },
+    findById: async (id) => {
+      const value = await groupModel.findById(id);
+      return value ? map(value) : null;
+    },
     create: async (input, ownerId) => map(await groupModel.create({ ...input, ownerId })),
+    addMember: async (id, member) => {
+      const value = await groupModel.findByIdAndUpdate(id, { $addToSet: { members: member } }, { new: true });
+      return value ? map(value) : null;
+    },
   },
   expenses: {
     list: async (groupName) =>
@@ -296,5 +435,39 @@ export const mongoRepositories: Repositories = {
       map(await settlementModel.findByIdAndUpdate(id, { status: "confirmed", confirmedAt: new Date() }, { new: true })),
     reverse: async (id) =>
       map(await settlementModel.findByIdAndUpdate(id, { status: "reversed", reversedAt: new Date() }, { new: true })),
+  },
+  activity: {
+    list: async (groupId) => (await activityModel.find({ groupId }).sort({ createdAt: 1 })).map(map),
+    create: async (event) => map(await activityModel.create(event)),
+  },
+  notifications: {
+    list: async (userId) => (await notificationModel.find({ userId }).sort({ createdAt: -1 })).map(map),
+    create: async (event) => map(await notificationModel.create(event)),
+    markRead: async (id, userId) => {
+      const value = await notificationModel.findOneAndUpdate(
+        { _id: id, userId },
+        { readAt: new Date() },
+        { new: true }
+      );
+      return value ? map(value) : null;
+    },
+  },
+  recurring: {
+    list: async (groupId) => (await recurringModel.find({ groupId }).sort({ createdAt: 1 })).map(map),
+    create: async (input, groupId) =>
+      map(await recurringModel.create({ ...input, groupId, nextOccurrence: input.startDate || now() })),
+    toggle: async (id, paused) =>
+      map(await recurringModel.findByIdAndUpdate(id, { pausedAt: paused ? new Date() : null }, { new: true })),
+    advance: async (id) => {
+      const value = await recurringModel.findById(id);
+      if (!value || value.pausedAt) return value ? map(value) : null;
+      const current = new Date(value.nextOccurrence);
+      if (value.cadence === "daily") current.setUTCDate(current.getUTCDate() + 1);
+      else if (value.cadence === "weekly") current.setUTCDate(current.getUTCDate() + 7);
+      else current.setUTCMonth(current.getUTCMonth() + 1);
+      value.nextOccurrence = current.toISOString();
+      await value.save();
+      return map(value);
+    },
   },
 };

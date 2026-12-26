@@ -145,3 +145,40 @@ test("settlements are bookkeeping records with confirmation and reversal", async
   assert.equal((await reversed.json()).data.status, "reversed");
   server.close();
 });
+
+test("recurring expenses and activity records persist with pause and resume state", async () => {
+  const server = createApiApp(new MemoryRepositories(), [], { authRequired: false }).listen(0);
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const json = (value: unknown) => ({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(value),
+  });
+  await fetch(`${base}/api/v1/groups`, json({ name: "Home", members: ["A", "B"] }));
+  const created = await fetch(
+    `${base}/api/v1/groups/Home/recurring`,
+    json({
+      description: "Internet",
+      amountMinor: "1200",
+      currency: "INR",
+      payer: "A",
+      splitAmong: ["A", "B"],
+      cadence: "monthly",
+      startDate: "2026-12-26T00:00:00.000Z",
+    })
+  );
+  assert.equal(created.status, 201);
+  const item = (await created.json()).data;
+  assert.equal(item.nextOccurrence, "2026-12-26T00:00:00.000Z");
+  const paused = await fetch(`${base}/api/v1/groups/Home/recurring/${item.id}/toggle`, json({ paused: true }));
+  assert.equal((await paused.json()).data.pausedAt !== null, true);
+  const activity = await fetch(`${base}/api/v1/groups/Home/activity`);
+  assert.equal(
+    (await activity.json()).data.some((event: any) => event.type === "recurring.created"),
+    true
+  );
+  server.close();
+});

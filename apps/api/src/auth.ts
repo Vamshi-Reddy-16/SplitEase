@@ -29,6 +29,8 @@ export interface AuthStore {
   listMembershipsForUser(userId: string): Promise<Membership[]>;
   listMembershipsForGroup(groupId: string): Promise<Membership[]>;
   findMembership(groupId: string, userId: string): Promise<Membership | null>;
+  updateMembershipRole(groupId: string, userId: string, role: MembershipRole): Promise<Membership | null>;
+  removeMembership(groupId: string, userId: string): Promise<Membership | null>;
   createInvitation(groupId: string, inviterId: string, tokenHash: string, expiresAt: number): Promise<Invitation>;
   findInvitation(tokenHash: string): Promise<Invitation | null>;
   acceptInvitation(id: string, userId: string): Promise<Invitation | null>;
@@ -132,6 +134,22 @@ export class MemoryAuthStore implements AuthStore {
         (membership) => membership.groupId === groupId && membership.userId === userId
       ) ?? null
     );
+  }
+  async updateMembershipRole(groupId: string, userId: string, role: MembershipRole) {
+    const membership = [...this.memberships.values()].find(
+      (item) => item.groupId === groupId && item.userId === userId
+    );
+    if (!membership) return null;
+    membership.role = role;
+    return membership;
+  }
+  async removeMembership(groupId: string, userId: string) {
+    const membership = [...this.memberships.values()].find(
+      (item) => item.groupId === groupId && item.userId === userId
+    );
+    if (!membership) return null;
+    this.memberships.delete(membership.id);
+    return membership;
   }
   async createInvitation(groupId: string, inviterId: string, tokenHash: string, expiresAt: number) {
     const invitation = { id: newToken(), groupId, inviterId, tokenHash, expiresAt };
@@ -277,6 +295,30 @@ export const mongoAuthStore: AuthStore = {
     })),
   findMembership: async (groupId, userId) => {
     const value = await membershipModel.findOne({ groupId, userId }).lean();
+    return value
+      ? {
+          id: String(value._id),
+          groupId: value.groupId,
+          userId: value.userId,
+          role: value.role,
+          createdAt: new Date(value.createdAt).toISOString(),
+        }
+      : null;
+  },
+  updateMembershipRole: async (groupId, userId, role) => {
+    const value = await membershipModel.findOneAndUpdate({ groupId, userId }, { role }, { new: true }).lean();
+    return value
+      ? {
+          id: String(value._id),
+          groupId: value.groupId,
+          userId: value.userId,
+          role: value.role,
+          createdAt: new Date(value.createdAt).toISOString(),
+        }
+      : null;
+  },
+  removeMembership: async (groupId, userId) => {
+    const value = await membershipModel.findOneAndDelete({ groupId, userId }).lean();
     return value
       ? {
           id: String(value._id),

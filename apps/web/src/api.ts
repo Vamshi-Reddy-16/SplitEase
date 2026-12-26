@@ -72,4 +72,32 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ groupName, message, action }),
     }),
+  members: (groupName: string) =>
+    request<{ groupId: string; memberships: Array<{ id: string; userId: string; role: string }> }>(
+      `/groups/${encodeURIComponent(groupName)}/members`
+    ),
+  invite: (groupName: string, days = 7) =>
+    request<{ inviteToken: string; expiresAt: number }>(`/groups/${encodeURIComponent(groupName)}/invitations`, {
+      method: "POST",
+      body: JSON.stringify({ days }),
+    }),
+  changeRole: (groupName: string, userId: string, role: string) =>
+    request<Record<string, any>>(`/groups/${encodeURIComponent(groupName)}/members/${userId}/role`, {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    }),
+  removeMember: (groupName: string, userId: string, memberName: string) =>
+    request<Record<string, any>>(`/groups/${encodeURIComponent(groupName)}/members/${userId}`, {
+      method: "DELETE",
+      body: JSON.stringify({ memberName }),
+    }),
+  activity: (groupName: string) => request<any[]>(`/groups/${encodeURIComponent(groupName)}/activity`),
+  recurring: (groupName: string) => request<any[]>(`/groups/${encodeURIComponent(groupName)}/recurring`),
+  createRecurring: (groupName: string, input: Record<string, any>) =>
+    request<Record<string, any>>(`/groups/${encodeURIComponent(groupName)}/recurring`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  notifications: () => request<any[]>("/notifications"),
+  readNotification: (id: string) => request<any>(`/notifications/${id}/read`, { method: "POST" }),
 };

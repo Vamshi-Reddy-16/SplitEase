@@ -86,6 +86,35 @@ export const createPreciseSettlementSchema = z.object({
   amountMinor: minorUnitsSchema,
   idempotencyKey: z.string().trim().min(8).max(200).optional(),
 });
+export const activitySchema = z.object({
+  id: z.string(),
+  groupId: z.string(),
+  actorId: z.string().nullable().optional(),
+  type: z.string().min(1),
+  message: z.string().min(1).max(500),
+  entityId: z.string().optional(),
+  createdAt: z.string(),
+});
+export const notificationSchema = activitySchema.extend({
+  userId: z.string(),
+  readAt: z.string().nullable().optional(),
+});
+export const recurringExpenseSchema = z.object({
+  id: z.string(),
+  groupId: z.string(),
+  description: z.string().min(1).max(500),
+  amountMinor: minorUnitsSchema,
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  payer: memberSchema,
+  splitAmong: z.array(memberSchema).min(1),
+  cadence: z.enum(["daily", "weekly", "monthly"]),
+  nextOccurrence: z.string(),
+  pausedAt: z.string().nullable().optional(),
+  createdAt: z.string(),
+});
+export const createRecurringExpenseSchema = recurringExpenseSchema
+  .omit({ id: true, groupId: true, createdAt: true, pausedAt: true, nextOccurrence: true })
+  .extend({ startDate: z.string().optional() });
 export const groupSummarySchema = z.object({
   group: groupSchema,
   expenses: z.array(expenseSchema),
@@ -107,6 +136,10 @@ export type Balance = z.infer<typeof balanceSchema>;
 export type Settlement = z.infer<typeof settlementSchema>;
 export type PreciseSettlement = z.infer<typeof preciseSettlementSchema>;
 export type CreatePreciseSettlementInput = z.infer<typeof createPreciseSettlementSchema>;
+export type Activity = z.infer<typeof activitySchema>;
+export type Notification = z.infer<typeof notificationSchema>;
+export type RecurringExpense = z.infer<typeof recurringExpenseSchema>;
+export type CreateRecurringExpenseInput = z.infer<typeof createRecurringExpenseSchema>;
 export type GroupSummary = z.infer<typeof groupSummarySchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiSuccess<T> = { success: true; data: T };

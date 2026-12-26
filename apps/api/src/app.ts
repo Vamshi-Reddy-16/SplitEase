@@ -8,6 +8,7 @@ import {
   createGroupSchema,
   createPreciseExpenseSchema,
   createPreciseSettlementSchema,
+  createRecurringExpenseSchema,
 } from "@splitease/contracts";
 import {
   allocationTotal,
@@ -193,6 +194,30 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
     const membership = await membershipFor(req, groupId);
     return membership && (membership.role === "owner" || membership.role === "administrator") ? membership : null;
   };
+  const recordActivity = async (
+    req: express.Request,
+    groupId: string,
+    type: string,
+    message: string,
+    entityId?: string
+  ) => {
+    const actorId = authenticatedUserId(req) || null;
+    const event = await repositories.activity.create({ groupId, actorId, type, message, entityId });
+    if (authStore) {
+      for (const membership of await authStore.listMembershipsForGroup(groupId)) {
+        if (membership.userId !== actorId)
+          await repositories.notifications.create({
+            userId: membership.userId,
+            groupId,
+            actorId,
+            type,
+            message,
+            entityId,
+          });
+      }
+    }
+    return event;
+  };
   router.get(
     "/groups",
     asyncRoute(async (req, res) => {
@@ -215,6 +240,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         const ownerId = authenticatedUserId(req);
         const group = await repositories.groups.create(parsed.data, ownerId);
         if (authRequired && ownerId && authStore) await authStore.addMembership(group.id, ownerId, "owner");
+        await recordActivity(req, group.id, "group.created", `Group created: ${group.name}`, group.id);
         return res.status(201).json(ok(group));
       } catch (error: any) {
         if (error.code === "GROUP_EXISTS") return res.status(409).json(fail(error.code, error.message));
@@ -258,6 +284,53 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       return res.json(ok({ groupId: group.id, memberships }));
     })
   );
+  router.patch(
+    "/groups/:name/members/:userId/role",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group || !authStore || !(await canManageGroup(req, group.id)))
+        return res.status(403).json(fail("FORBIDDEN", "Only group managers can change roles."));
+      const target = await authStore.findMembership(group.id, String(req.params.userId));
+      const actor = await membershipFor(req, group.id);
+      if (
+        !target ||
+        !actor ||
+        !["administrator", "member"].includes(String(req.body?.role)) ||
+        (target.role === "owner" && actor.role !== "owner")
+      )
+        return res.status(400).json(fail("INVALID_ROLE_CHANGE", "That role change is not allowed."));
+      const updated = await authStore.updateMembershipRole(group.id, target.userId, req.body.role);
+      await recordActivity(req, group.id, "member.role_changed", "Group member role changed", target.userId);
+      return res.json(ok(updated));
+    })
+  );
+  router.delete(
+    "/groups/:name/members/:userId",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group || !authStore) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      const actor = await membershipFor(req, group.id);
+      const target = await authStore.findMembership(group.id, String(req.params.userId));
+      if (!actor || !target || (actor.role !== "owner" && actor.role !== "administrator") || target.role === "owner")
+        return res.status(403).json(fail("FORBIDDEN", "That member cannot be removed by this actor."));
+      const targetUser = await authStore.findUserById(target.userId);
+      const memberName = targetUser?.displayName || String(req.body?.memberName || "");
+      const memberExpenses = (await repositories.preciseExpenses.list(group.name)).filter(
+        (expense) => !expense.reversedAt
+      );
+      let net = 0n;
+      for (const expense of memberExpenses) {
+        if (expense.payer === memberName) net += BigInt(expense.amountMinor);
+        const allocation = expense.allocations.find((item) => item.member === memberName);
+        if (allocation) net -= BigInt(allocation.amountMinor);
+      }
+      if (net !== 0n)
+        return res.status(409).json(fail("OUTSTANDING_BALANCE", "Member removal requires a zero outstanding balance."));
+      const removed = await authStore.removeMembership(group.id, target.userId);
+      await recordActivity(req, group.id, "member.removed", "Group member removed", target.userId);
+      return res.json(ok(removed));
+    })
+  );
   router.post(
     "/groups/:name/invitations",
     asyncRoute(async (req, res) => {
@@ -284,7 +357,73 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       const accepted = await authStore.acceptInvitation(invitation.id, current);
       if (!accepted) return res.status(410).json(fail("INVITATION_EXPIRED", "This invitation is expired or revoked."));
       const membership = await authStore.addMembership(invitation.groupId, current, "member");
+      const invitedUser = await authStore.findUserById(current);
+      if (invitedUser) await repositories.groups.addMember(invitation.groupId, invitedUser.displayName);
       return res.status(201).json(ok({ membership }));
+    })
+  );
+  router.get(
+    "/groups/:name/activity",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      return res.json(ok(await repositories.activity.list(group.id)));
+    })
+  );
+  router.get(
+    "/notifications",
+    asyncRoute(async (req, res) => res.json(ok(await repositories.notifications.list(authenticatedUserId(req) || ""))))
+  );
+  router.post(
+    "/notifications/:id/read",
+    asyncRoute(async (req, res) => {
+      const item = await repositories.notifications.markRead(String(req.params.id), authenticatedUserId(req) || "");
+      if (!item) return res.status(404).json(fail("NOTIFICATION_NOT_FOUND", "Notification not found."));
+      return res.json(ok(item));
+    })
+  );
+  router.get(
+    "/groups/:name/recurring",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      return res.json(ok(await repositories.recurring.list(group.id)));
+    })
+  );
+  router.post(
+    "/groups/:name/recurring",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      const parsed = createRecurringExpenseSchema.safeParse(req.body);
+      if (!parsed.success)
+        return res
+          .status(400)
+          .json(fail("INVALID_RECURRING_EXPENSE", parsed.error.issues[0]?.message || "Invalid recurring expense."));
+      if (
+        !group.members.includes(parsed.data.payer) ||
+        parsed.data.splitAmong.some((member) => !group.members.includes(member))
+      )
+        return res.status(400).json(fail("INVALID_MEMBER", "Recurring expense members must belong to the group."));
+      const item = await repositories.recurring.create(parsed.data, group.id);
+      await recordActivity(
+        req,
+        group.id,
+        "recurring.created",
+        `Recurring expense created: ${item.description}`,
+        item.id
+      );
+      return res.status(201).json(ok(item));
+    })
+  );
+  router.post(
+    "/groups/:name/recurring/:id/toggle",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      const item = (await repositories.recurring.list(group.id)).find((entry) => entry.id === String(req.params.id));
+      if (!item) return res.status(404).json(fail("RECURRING_NOT_FOUND", "Recurring expense not found."));
+      return res.json(ok(await repositories.recurring.toggle(item.id, Boolean(req.body?.paused))));
     })
   );
   router.get(
@@ -440,20 +579,18 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
                     input.splitAmong.map((member) => ({ member, weight: Number(input.weights?.[member]) }))
                   );
         if (allocationTotal(allocations) !== total) throw new Error("Allocation did not reconcile.");
-        return res.status(201).json(
-          ok(
-            await repositories.preciseExpenses.create(
-              input,
-              allocations.map((allocation) => ({
-                member: allocation.member,
-                amountMinor: allocation.amountMinor.toString(),
-              })),
-              ownerId,
-              group.id,
-              requestHash
-            )
-          )
+        const expense = await repositories.preciseExpenses.create(
+          input,
+          allocations.map((allocation) => ({
+            member: allocation.member,
+            amountMinor: allocation.amountMinor.toString(),
+          })),
+          ownerId,
+          group.id,
+          requestHash
         );
+        await recordActivity(req, group.id, "expense.created", `Expense created: ${expense.description}`, expense.id);
+        return res.status(201).json(ok(expense));
       } catch (error: any) {
         return res.status(400).json(fail("INVALID_ALLOCATION", error.message || "Allocation is invalid."));
       }
@@ -464,6 +601,8 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
     asyncRoute(async (req, res) => {
       const expense = await repositories.preciseExpenses.reverse(String(req.params.id));
       if (!expense) return res.status(404).json(fail("EXPENSE_NOT_FOUND", "Expense not found."));
+      if (expense.groupId)
+        await recordActivity(req, expense.groupId, "expense.reversed", "Expense reversed", expense.id);
       return res.json(ok(expense));
     })
   );
@@ -503,6 +642,13 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         }
       }
       const settlement = await repositories.settlements.create(input, group.id, ownerId, requestHash);
+      await recordActivity(
+        req,
+        group.id,
+        "settlement.created",
+        `Settlement recorded: ${input.amountMinor} ${input.currency}`,
+        settlement.id
+      );
       return res.status(201).json(ok(settlement));
     })
   );
@@ -518,6 +664,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         return res.status(404).json(fail("SETTLEMENT_NOT_FOUND", "Settlement not found."));
       const settlement = await repositories.settlements.confirm(String(req.params.id));
       if (!settlement) return res.status(404).json(fail("SETTLEMENT_NOT_FOUND", "Settlement not found."));
+      await recordActivity(req, settlement.groupId, "settlement.confirmed", "Settlement confirmed", settlement.id);
       return res.json(ok(settlement));
     })
   );
@@ -533,6 +680,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         return res.status(404).json(fail("SETTLEMENT_NOT_FOUND", "Settlement not found."));
       const settlement = await repositories.settlements.reverse(String(req.params.id));
       if (!settlement) return res.status(404).json(fail("SETTLEMENT_NOT_FOUND", "Settlement not found."));
+      await recordActivity(req, settlement.groupId, "settlement.reversed", "Settlement reversed", settlement.id);
       return res.json(ok(settlement));
     })
   );
