@@ -13,7 +13,18 @@ const authStore = demo || skipDatabase ? new MemoryAuthStore() : mongoAuthStore;
 const start = async () => {
   if (!demo && !skipDatabase) {
     if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required unless SKIP_DATABASE=1.");
-    await mongoose.connect(process.env.MONGODB_URI);
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= 10; attempt++) {
+      try {
+        await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 3000 });
+        lastError = undefined;
+        break;
+      } catch (error) {
+        lastError = error;
+        if (attempt < 10) await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    }
+    if (lastError) throw lastError;
   }
   const app = createApiApp(
     repositories,
