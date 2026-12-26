@@ -21,7 +21,17 @@ const start = async () => {
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean),
-    { authStore, authRequired: process.env.AUTH_REQUIRED !== "0" }
+    {
+      authStore,
+      authRequired: process.env.AUTH_REQUIRED !== "0",
+      readiness: async () => {
+        if (demo) return { status: "demo", mode: "demo-memory" };
+        if (skipDatabase) return { status: "test", mode: "isolated-memory" };
+        return mongoose.connection.readyState === 1
+          ? { status: "ready", mode: "mongodb" }
+          : { status: "not_ready", mode: "mongodb" };
+      },
+    }
   );
   const server = app.listen(port, () => console.log(`SplitEase API listening on ${port}${demo ? " (demo mode)" : ""}`));
   const shutdown = async () => {

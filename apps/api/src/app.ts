@@ -1,5 +1,6 @@
 import cors from "cors";
 import express, { type RequestHandler } from "express";
+import { createHash } from "node:crypto";
 import { createExpenseSchema, createGroupSchema, createPreciseExpenseSchema } from "@splitease/contracts";
 import {
   allocationTotal,
@@ -11,7 +12,15 @@ import {
   splitWeighted,
 } from "@splitease/domain";
 import type { Repositories } from "./repositories.js";
-import { hashPassword, normalizeEmail, type AuthStore, verifyPassword, newToken, SESSION_TTL_MS } from "./auth.js";
+import {
+  hashInvitationToken,
+  hashPassword,
+  normalizeEmail,
+  type AuthStore,
+  verifyPassword,
+  newToken,
+  SESSION_TTL_MS,
+} from "./auth.js";
 
 const ok = <T>(data: T) => ({ success: true as const, data });
 const fail = (code: string, message: string) => ({ success: false as const, error: { code, message } });
@@ -20,7 +29,11 @@ const asyncRoute =
   (req, res, next) =>
     Promise.resolve(handler(req, res, next)).catch(next);
 
-type AppOptions = { authStore?: AuthStore; authRequired?: boolean };
+type AppOptions = {
+  authStore?: AuthStore;
+  authRequired?: boolean;
+  readiness?: () => Promise<{ status: string; mode: string }>;
+};
 const cookie = (req: express.Request, name: string) =>
   req.headers.cookie
     ?.split(";")
@@ -31,6 +44,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   const app = express();
   const authRequired = options.authRequired ?? true;
   const authStore = options.authStore;
+  const readiness = options.readiness || (async () => ({ status: "unknown", mode: "unconfigured" }));
   (app as any).authStore = authStore;
   const authAttempts = new Map<string, { count: number; resetAt: number }>();
   app.disable("x-powered-by");
@@ -53,9 +67,9 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   app.use(express.json({ limit: "100kb" }));
   const currentUser = async (req: express.Request) => {
     if (!authStore) return null;
-    const sessionId = cookie(req, "splitease.sid");
-    if (!sessionId) return null;
-    const session = await authStore.findSession(sessionId);
+    const sessionToken = cookie(req, "splitease.sid");
+    if (!sessionToken) return null;
+    const session = await authStore.findSession(sessionToken);
     return session ? { session, user: await authStore.findUserById(session.userId) } : null;
   };
   const requireAuth: express.RequestHandler = async (req, res, next) => {
@@ -108,17 +122,25 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         return res.status(401).json(fail("INVALID_CREDENTIALS", "Invalid email or password."));
       }
       authAttempts.delete(email);
-      return res.json(ok(await issueSession(found, req, res)));
+      return res.json(
+        ok(
+          await issueSession(
+            { id: found.id, email: found.email, displayName: found.displayName, createdAt: found.createdAt },
+            req,
+            res
+          )
+        )
+      );
     })
   );
   app.post(
     "/api/v1/auth/logout",
     asyncRoute(async (req, res) => {
-      const sessionId = cookie(req, "splitease.sid");
+      const sessionToken = cookie(req, "splitease.sid");
       const auth = await currentUser(req);
       if (authRequired && auth && req.header("x-csrf-token") !== auth.session.csrfToken)
         return res.status(403).json(fail("CSRF_FAILED", "A valid CSRF token is required."));
-      if (sessionId && authStore) await authStore.deleteSession(sessionId);
+      if (sessionToken && authStore) await authStore.deleteSession(sessionToken);
       res.setHeader("Set-Cookie", "splitease.sid=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax");
       return res.json(ok({ loggedOut: true }));
     })
@@ -133,16 +155,47 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   );
   if (authRequired) app.use("/api/v1", requireAuth, csrf);
   app.get("/api/health", (_req, res) => res.json(ok({ status: "ok" })));
-  app.get("/api/ready", (_req, res) => res.status(200).json(ok({ database: "ready" })));
+  app.get(
+    "/api/ready",
+    asyncRoute(async (_req, res) => {
+      const dependency = await readiness();
+      const ready = ["ready", "demo", "test"].includes(dependency.status);
+      return res.status(ready ? 200 : 503).json(ok({ dependency }));
+    })
+  );
   if (process.env.TEST_MODE === "1" && repositories.reset)
     app.post("/api/v1/test/reset", (_req, res) => {
       repositories.reset!();
       res.json(ok({ reset: true }));
     });
   const router = express.Router();
+  const authenticatedUserId = (req: express.Request) => (req as any).auth?.user?.id as string | undefined;
+  const accessibleGroup = async (req: express.Request, name: string) => {
+    const group = await repositories.groups.findByName(name);
+    if (!group || !authRequired) return group;
+    const current = authenticatedUserId(req);
+    if (!current || !authStore) return null;
+    return group.ownerId === current || (await authStore.findMembership(group.id, current)) ? group : null;
+  };
+  const membershipFor = async (req: express.Request, groupId: string) => {
+    const current = authenticatedUserId(req);
+    return current && authStore ? authStore.findMembership(groupId, current) : null;
+  };
+  const canManageGroup = async (req: express.Request, groupId: string) => {
+    const membership = await membershipFor(req, groupId);
+    return membership && (membership.role === "owner" || membership.role === "administrator") ? membership : null;
+  };
   router.get(
     "/groups",
-    asyncRoute(async (_req, res) => res.json(ok(await repositories.groups.list())))
+    asyncRoute(async (req, res) => {
+      const groups = await repositories.groups.list();
+      if (!authRequired || !authStore) return res.json(ok(groups));
+      const current = authenticatedUserId(req);
+      if (!current) return res.json(ok([]));
+      const memberships = await authStore.listMembershipsForUser(current);
+      const allowed = new Set(memberships.map((membership) => membership.groupId));
+      return res.json(ok(groups.filter((group) => group.ownerId === current || allowed.has(group.id))));
+    })
   );
   router.post(
     "/groups",
@@ -151,11 +204,52 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       if (!parsed.success)
         return res.status(400).json(fail("INVALID_GROUP", parsed.error.issues[0]?.message || "Invalid group."));
       try {
-        return res.status(201).json(ok(await repositories.groups.create(parsed.data)));
+        const ownerId = authenticatedUserId(req);
+        const group = await repositories.groups.create(parsed.data, ownerId);
+        if (authRequired && ownerId && authStore) await authStore.addMembership(group.id, ownerId, "owner");
+        return res.status(201).json(ok(group));
       } catch (error: any) {
         if (error.code === "GROUP_EXISTS") return res.status(409).json(fail(error.code, error.message));
         throw error;
       }
+    })
+  );
+  router.get(
+    "/groups/:name/members",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group || !authStore) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      const memberships = await authStore.listMembershipsForGroup(group.id);
+      return res.json(ok({ groupId: group.id, memberships }));
+    })
+  );
+  router.post(
+    "/groups/:name/invitations",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      const inviterId = authenticatedUserId(req);
+      if (!group || !authStore || !inviterId || !(await canManageGroup(req, group.id)))
+        return res.status(403).json(fail("FORBIDDEN", "Only group owners and administrators can invite members."));
+      const token = newToken();
+      const expiresAt = Date.now() + Math.min(7, Math.max(1, Number(req.body?.days) || 7)) * 24 * 60 * 60 * 1000;
+      await authStore.createInvitation(group.id, inviterId, hashInvitationToken(token), expiresAt);
+      return res.status(201).json(ok({ inviteToken: token, expiresAt, delivery: "link" }));
+    })
+  );
+  router.post(
+    "/invitations/accept",
+    asyncRoute(async (req, res) => {
+      const current = authenticatedUserId(req);
+      const token = String(req.body?.token || "");
+      if (!current || !authStore || !token)
+        return res.status(400).json(fail("INVALID_INVITATION", "An invitation token is required."));
+      const invitation = await authStore.findInvitation(hashInvitationToken(token));
+      if (!invitation)
+        return res.status(410).json(fail("INVITATION_EXPIRED", "This invitation is expired or revoked."));
+      const accepted = await authStore.acceptInvitation(invitation.id, current);
+      if (!accepted) return res.status(410).json(fail("INVITATION_EXPIRED", "This invitation is expired or revoked."));
+      const membership = await authStore.addMembership(invitation.groupId, current, "member");
+      return res.status(201).json(ok({ membership }));
     })
   );
   router.get(
@@ -187,7 +281,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       const parsed = createExpenseSchema.safeParse(req.body);
       if (!parsed.success)
         return res.status(400).json(fail("INVALID_EXPENSE", parsed.error.issues[0]?.message || "Invalid expense."));
-      const group = await repositories.groups.findByName(parsed.data.groupName);
+      const group = await accessibleGroup(req, parsed.data.groupName);
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
       if (!group.members.includes(parsed.data.payer))
         return res.status(400).json(fail("INVALID_PAYER", "Invalid payer."));
@@ -199,7 +293,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   router.get(
     "/groups/:name/precise-expenses",
     asyncRoute(async (req, res) => {
-      const group = await repositories.groups.findByName(String(req.params.name));
+      const group = await accessibleGroup(req, String(req.params.name));
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
       return res.json(ok(await repositories.preciseExpenses.list(group.name)));
     })
@@ -207,7 +301,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   router.get(
     "/groups/:name/precise-summary",
     asyncRoute(async (req, res) => {
-      const group = await repositories.groups.findByName(String(req.params.name));
+      const group = await accessibleGroup(req, String(req.params.name));
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
       const expenses = (await repositories.preciseExpenses.list(group.name)).filter((expense) => !expense.reversedAt);
       const currencies = [...new Set(expenses.map((expense) => expense.currency))];
@@ -267,14 +361,26 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
           .status(400)
           .json(fail("INVALID_PRECISE_EXPENSE", parsed.error.issues[0]?.message || "Invalid expense."));
       const input = parsed.data;
-      const group = await repositories.groups.findByName(input.groupName);
+      const group = await accessibleGroup(req, input.groupName);
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
       if (!group.members.includes(input.payer)) return res.status(400).json(fail("INVALID_PAYER", "Invalid payer."));
       if (input.splitAmong.some((member) => !group.members.includes(member)))
         return res.status(400).json(fail("INVALID_PARTICIPANT", "Choose valid split members."));
+      const ownerId = authenticatedUserId(req);
+      const requestHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
       if (input.idempotencyKey) {
-        const existing = await repositories.preciseExpenses.findByIdempotencyKey(input.idempotencyKey);
-        if (existing) return res.status(200).json(ok(existing));
+        const existing = await repositories.preciseExpenses.findByIdempotencyKey(
+          input.idempotencyKey,
+          ownerId,
+          group.id
+        );
+        if (existing) {
+          if ((existing as any).requestHash !== requestHash)
+            return res
+              .status(409)
+              .json(fail("IDEMPOTENCY_CONFLICT", "The idempotency key was already used for a different request."));
+          return res.status(200).json(ok(existing));
+        }
       }
       try {
         const total = BigInt(input.amountMinor);
@@ -306,7 +412,10 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
               allocations.map((allocation) => ({
                 member: allocation.member,
                 amountMinor: allocation.amountMinor.toString(),
-              }))
+              })),
+              ownerId,
+              group.id,
+              requestHash
             )
           )
         );
@@ -326,7 +435,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   router.get(
     "/groups/:name/summary",
     asyncRoute(async (req, res) => {
-      const group = await repositories.groups.findByName(String(req.params.name));
+      const group = await accessibleGroup(req, String(req.params.name));
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
       const expenses = await repositories.expenses.list(group.name);
       const balances = calculateBalances(group, expenses);
@@ -344,7 +453,7 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   router.get(
     "/groups/:name/expenses.csv",
     asyncRoute(async (req, res) => {
-      const group = await repositories.groups.findByName(String(req.params.name));
+      const group = await accessibleGroup(req, String(req.params.name));
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
       const escape = (value: string | number) => {
         const text = String(value);
@@ -395,7 +504,7 @@ async function issueSession(
   const session = await store.createSession(user.id, csrfToken, Date.now() + SESSION_TTL_MS);
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
   res.setHeader("Set-Cookie", [
-    `splitease.sid=${session.id}; Max-Age=${SESSION_TTL_MS / 1000}; Path=/; HttpOnly; SameSite=Lax${secure}`,
+    `splitease.sid=${session.token}; Max-Age=${SESSION_TTL_MS / 1000}; Path=/; HttpOnly; SameSite=Lax${secure}`,
     `splitease.csrf=${csrfToken}; Max-Age=${SESSION_TTL_MS / 1000}; Path=/; SameSite=Lax${secure}`,
   ]);
   return { user, csrfToken };

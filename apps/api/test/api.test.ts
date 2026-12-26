@@ -95,6 +95,20 @@ test("precise expense API persists paise allocations for every supported strateg
       idempotencyKey: "precise-key-0",
     })
   );
-  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.status, 409);
+  const replay = await fetch(
+    `${base}/api/v1/precise-expenses`,
+    json({
+      groupName: "Precise",
+      description: "Expense 0",
+      amountMinor: "1001",
+      currency: "INR",
+      payer: "A",
+      splitAmong: ["A", "B", "C"],
+      strategy: "equal",
+      idempotencyKey: "precise-key-0",
+    })
+  );
+  assert.equal(replay.status, 200);
   server.close();
 });

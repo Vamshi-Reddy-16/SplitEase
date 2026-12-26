@@ -99,3 +99,59 @@ test("invalid credentials do not reveal whether an account exists", async () => 
   assert.equal((await response.json()).error.code, "INVALID_CREDENTIALS");
   server.close();
 });
+
+test("opaque sessions expire and users cannot read another user's group", async () => {
+  const auth = new MemoryAuthStore();
+  const server = createApiApp(new MemoryRepositories(), [], { authStore: auth, authRequired: true }).listen(0);
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const register = async (email: string) => {
+    const response = await fetch(`${base}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, displayName: email.split("@")[0], password: "correct horse battery staple" }),
+    });
+    const data = (await response.json()) as any;
+    assert.equal(response.status, 201);
+    assert.equal("passwordHash" in data.data.user, false);
+    return { cookie: cookieHeader(response), csrf: cookieValue(response, "splitease.csrf") };
+  };
+  const owner = await register("owner@example.com");
+  const create = await fetch(`${base}/api/v1/groups`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: owner.cookie, "x-csrf-token": owner.csrf },
+    body: JSON.stringify({ name: "Owner private", members: ["Owner", "Guest"] }),
+  });
+  assert.equal(create.status, 201);
+  const outsider = await register("outsider@example.com");
+  const groups = await fetch(`${base}/api/v1/groups`, { headers: { cookie: outsider.cookie } });
+  assert.deepEqual((await groups.json()).data, []);
+  const forbidden = await fetch(`${base}/api/v1/groups/Owner%20private/summary`, {
+    headers: { cookie: outsider.cookie },
+  });
+  assert.equal(forbidden.status, 404);
+  const invitationResponse = await fetch(`${base}/api/v1/groups/Owner%20private/invitations`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: owner.cookie, "x-csrf-token": owner.csrf },
+    body: JSON.stringify({ days: 1 }),
+  });
+  assert.equal(invitationResponse.status, 201);
+  const invitation = (await invitationResponse.json()) as any;
+  const accepted = await fetch(`${base}/api/v1/invitations/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: outsider.cookie, "x-csrf-token": outsider.csrf },
+    body: JSON.stringify({ token: invitation.data.inviteToken }),
+  });
+  assert.equal(accepted.status, 201);
+  const members = await fetch(`${base}/api/v1/groups/Owner%20private/members`, {
+    headers: { cookie: outsider.cookie },
+  });
+  assert.equal(members.status, 200);
+  assert.equal((await members.json()).data.memberships.length, 2);
+  const expired = await auth.createSession("missing-user", "csrf", Date.now() - 1);
+  assert.equal(await auth.findSession(expired.token), null);
+  assert.equal(auth.sessions.has(expired.token), false);
+  server.close();
+});

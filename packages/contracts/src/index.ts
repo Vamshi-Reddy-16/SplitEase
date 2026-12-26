@@ -6,6 +6,7 @@ export const groupSchema = z.object({
   name: z.string().trim().min(1).max(120),
   members: z.array(memberSchema).min(2).max(100),
   createdAt: z.string(),
+  ownerId: z.string().optional(),
 });
 export const createGroupSchema = z
   .object({
@@ -38,6 +39,8 @@ const minorUnitsSchema = z.string().regex(/^(0|[1-9]\d*)$/, "Use a non-negative 
 const allocationSchema = z.object({ member: memberSchema, amountMinor: minorUnitsSchema });
 export const preciseExpenseSchema = z.object({
   id: z.string(),
+  ownerId: z.string().optional(),
+  groupId: z.string().optional(),
   groupName: z.string(),
   description: z.string().trim().min(1).max(500),
   amountMinor: minorUnitsSchema,
