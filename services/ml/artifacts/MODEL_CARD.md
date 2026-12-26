@@ -1,5 +1,5 @@
-# Synthetic baseline model card
+# SplitEase synthetic ML model card
 
-Dataset fingerprint: `f8590ca41d678923a73791eaed1b2e8f5d80071f150f25efa66a51cdbc471423`
+Dataset fingerprint: `5563ddc1e18a42c1ff7e30e797792ae5a3932d1102b39d7187c2746e9631998a`
 
-All examples are generated synthetic data. Metrics are offline baselines and are not user or production performance.
+The dataset is generated synthetic data. Template families 3 and 4 are held out for classification. Isolation Forest anomalies are labeled synthetic outliers. Metrics are offline research measurements, not user or production performance. Serialized artifacts are versioned v2 and checksummed in `evaluation.json`.

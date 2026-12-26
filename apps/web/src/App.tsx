@@ -773,6 +773,8 @@ function SimpleBalances() {
 }
 function Analytics() {
   const query = useQuery({ queryKey: ["ml-evaluation"], queryFn: api.mlEvaluation });
+  const [description, setDescription] = useState("");
+  const classify = useMutation({ mutationFn: () => api.classifyDescriptions([description]) });
   if (query.isLoading) return <Loading />;
   if (query.isError) return <ErrorState message={query.error.message} retry={() => query.refetch()} />;
   const data = query.data!;
@@ -793,17 +795,17 @@ function Analytics() {
         />
         <Metric
           label="Classifier F1"
-          value={data.classification.keyword_baseline.macro_f1.toFixed(2)}
+          value={data.classification.models.keyword_baseline.macro_f1.toFixed(2)}
           hint="Keyword baseline macro F1"
         />
         <Metric
           label="Forecast MAE"
-          value={`${Math.round(data.forecasting.naive.mae_minor)} paise`}
+          value={`${Math.round(data.forecasting.models.naive.mae_minor)} paise`}
           hint="Naive chronological baseline"
         />
         <Metric
           label="Anomalies"
-          value={String(data.anomaly_detection.statistical_flags.length)}
+          value={String(data.anomaly_detection.isolation_forest.flagged_count)}
           hint="Flagged for manual review"
         />
       </div>
@@ -818,6 +820,39 @@ function Analytics() {
           Models are reproducible offline baselines trained and evaluated on synthetic examples. They are not trained on
           SplitEase users, and no automated financial action is attached to a prediction.
         </p>
+      </section>
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">REVIEWABLE INFERENCE</span>
+            <h3>Suggest a category</h3>
+          </div>
+        </div>
+        <label>
+          Description
+          <input
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="shared market basket"
+          />
+        </label>
+        <button
+          className="primary-button"
+          onClick={() => classify.mutate()}
+          disabled={!description.trim() || classify.isPending}
+        >
+          {classify.isPending ? "Classifying…" : "Classify expense"}
+        </button>
+        {classify.data && (
+          <div className="split-preview">
+            Suggested category: <strong>{classify.data.predictions?.[0]}</strong>
+            <br />
+            <small>
+              Model: {classify.data.model} · {classify.data.version}. Review before recording.
+            </small>
+          </div>
+        )}
+        {classify.isError && <em>{classify.error.message}</em>}
       </section>
     </>
   );

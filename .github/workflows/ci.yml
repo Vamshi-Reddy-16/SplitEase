@@ -37,7 +37,9 @@ jobs:
       - run: python -m unittest test_receipts.py
         working-directory: services/ai
       - run: python services/ml/evaluate.py > /tmp/splitease-ml-evaluation.json
-      - run: python -c "import json; d=json.load(open('services/ml/artifacts/evaluation.json')); assert d['synthetic_only'] and d['classification']['test_count'] == 60"
+      - run: python -m unittest test_ml.py
+        working-directory: services/ml
+      - run: python -c "import json; d=json.load(open('services/ml/artifacts/evaluation.json')); assert d['synthetic_only'] and d['classification']['test_count'] > 0 and 'tfidf_logistic_regression' in d['classification']['models'] and 'tfidf_linear_svm' in d['classification']['models']"
 
   containers:
     runs-on: ubuntu-latest
@@ -47,3 +49,27 @@ jobs:
       - run: docker build --file Dockerfile.api --tag splitease-api:ci .
       - run: docker build --file Dockerfile.web --tag splitease-web:ci .
       - run: docker build --file services/ai/Dockerfile --tag splitease-ai:ci services/ai
+      - run: docker build --file services/ml/Dockerfile --tag splitease-ml:ci services/ml
+
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start isolated Compose stack
+        run: docker compose up -d --build
+      - name: Verify same-origin readiness and authenticated persistence
+        run: |
+          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/api/ready && break || sleep 2; done
+          curl -fsS http://127.0.0.1:8080/api/ready | grep -q '"status":"ready"'
+          curl -fsS -c /tmp/splitease.cookies -H 'content-type: application/json' -d '{"email":"runtime@example.test","displayName":"Runtime User","password":"RuntimePassword123!"}' http://127.0.0.1:8080/api/v1/auth/register > /tmp/register.json
+          csrf=$(python -c 'import json; print(json.load(open("/tmp/register.json"))["data"]["csrfToken"])')
+          curl -fsS -b /tmp/splitease.cookies -H 'content-type: application/json' -H "x-csrf-token: ${csrf}" -d '{"name":"Runtime Group","members":["Runtime User","Partner"]}' http://127.0.0.1:8080/api/v1/groups | grep -q 'Runtime Group'
+          curl -fsS http://127.0.0.1:8080/api/v1/ml/evaluation | grep -q 'synthetic_only'
+      - name: Verify restart and service health
+        run: |
+          docker compose restart api
+          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/api/ready && break || sleep 2; done
+          curl -fsS http://127.0.0.1:8080/api/ready | grep -q '"status":"ready"'
+      - name: Tear down isolated stack
+        if: always()
+        run: docker compose down -v

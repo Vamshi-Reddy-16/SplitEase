@@ -6,4 +6,4 @@ This service evaluates deterministic, synthetic-only financial examples. The gen
 python3 services/ml/evaluate.py
 ```
 
-The script writes a fingerprinted dataset and measured evaluation artifacts under `services/ml/artifacts/`. Optional scikit-learn experiments can be added through `requirements.txt`; the standard-library baselines remain reproducible without external services.
+The script writes a fingerprinted dataset, measured evaluation artifacts, and checksummed versioned model files under `services/ml/artifacts/`. It trains TF-IDF + Logistic Regression and TF-IDF + Linear SVM models, compares them with a DummyClassifier and keyword baseline, evaluates Isolation Forest on labeled synthetic outliers, and uses rolling-origin weekly forecasting. Install `scikit-learn` before running it.

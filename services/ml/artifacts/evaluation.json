@@ -1,69 +1,291 @@
 {
   "evaluation_date": "2026-12-26",
   "seed": 20261226,
-  "dataset_fingerprint": "f8590ca41d678923a73791eaed1b2e8f5d80071f150f25efa66a51cdbc471423",
+  "dataset_fingerprint": "5563ddc1e18a42c1ff7e30e797792ae5a3932d1102b39d7187c2746e9631998a",
   "synthetic_only": true,
   "classification": {
-    "dataset": "synthetic-v1",
-    "test_count": 60,
-    "majority": {
-      "accuracy": 0.25,
-      "macro_f1": 0.1
-    },
-    "keyword_baseline": {
-      "accuracy": 1.0,
-      "macro_f1": 1.0,
-      "confusion_matrix": {
-        "food": {
-          "food": 15,
-          "transport": 0,
-          "lodging": 0,
-          "utilities": 0
+    "dataset": "synthetic-v2-family-held-out",
+    "train_count": 192,
+    "test_count": 128,
+    "template_families_held_out": [
+      3,
+      4
+    ],
+    "models": {
+      "dummy_majority": {
+        "accuracy": 0.25,
+        "macro_f1": 0.1,
+        "weighted_f1": 0.1,
+        "per_class": {
+          "food": {
+            "precision": 0.25,
+            "recall": 1.0,
+            "f1": 0.4,
+            "support": 32
+          },
+          "transport": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 32
+          },
+          "lodging": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 32
+          },
+          "utilities": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "support": 32
+          }
         },
-        "transport": {
-          "food": 0,
-          "transport": 15,
-          "lodging": 0,
-          "utilities": 0
+        "confusion_matrix": [
+          [
+            32,
+            0,
+            0,
+            0
+          ],
+          [
+            32,
+            0,
+            0,
+            0
+          ],
+          [
+            32,
+            0,
+            0,
+            0
+          ],
+          [
+            32,
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      "keyword_baseline": {
+        "accuracy": 0.953125,
+        "macro_f1": 0.9538402457757297,
+        "weighted_f1": 0.9538402457757297,
+        "per_class": {
+          "food": {
+            "precision": 0.8421052631578947,
+            "recall": 1.0,
+            "f1": 0.9142857142857143,
+            "support": 32
+          },
+          "transport": {
+            "precision": 1.0,
+            "recall": 0.875,
+            "f1": 0.9333333333333333,
+            "support": 32
+          },
+          "lodging": {
+            "precision": 1.0,
+            "recall": 0.9375,
+            "f1": 0.967741935483871,
+            "support": 32
+          },
+          "utilities": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "support": 32
+          }
         },
-        "lodging": {
-          "food": 0,
-          "transport": 0,
-          "lodging": 15,
-          "utilities": 0
+        "confusion_matrix": [
+          [
+            32,
+            0,
+            0,
+            0
+          ],
+          [
+            4,
+            28,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            30,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            32
+          ]
+        ]
+      },
+      "tfidf_logistic_regression": {
+        "accuracy": 0.328125,
+        "macro_f1": 0.33018605169340465,
+        "weighted_f1": 0.33018605169340465,
+        "per_class": {
+          "food": {
+            "precision": 0.4375,
+            "recall": 0.21875,
+            "f1": 0.2916666666666667,
+            "support": 32
+          },
+          "transport": {
+            "precision": 0.3333333333333333,
+            "recall": 0.375,
+            "f1": 0.35294117647058826,
+            "support": 32
+          },
+          "lodging": {
+            "precision": 0.234375,
+            "recall": 0.46875,
+            "f1": 0.3125,
+            "support": 32
+          },
+          "utilities": {
+            "precision": 0.6666666666666666,
+            "recall": 0.25,
+            "f1": 0.36363636363636365,
+            "support": 32
+          }
         },
-        "utilities": {
-          "food": 0,
-          "transport": 0,
-          "lodging": 0,
-          "utilities": 15
-        }
+        "confusion_matrix": [
+          [
+            7,
+            7,
+            17,
+            1
+          ],
+          [
+            2,
+            12,
+            17,
+            1
+          ],
+          [
+            4,
+            11,
+            15,
+            2
+          ],
+          [
+            3,
+            6,
+            15,
+            8
+          ]
+        ],
+        "inference_latency_ms_per_row": 0.004584640464599943
+      },
+      "tfidf_linear_svm": {
+        "accuracy": 0.3515625,
+        "macro_f1": 0.3372926929392447,
+        "weighted_f1": 0.3372926929392447,
+        "per_class": {
+          "food": {
+            "precision": 0.4375,
+            "recall": 0.21875,
+            "f1": 0.2916666666666667,
+            "support": 32
+          },
+          "transport": {
+            "precision": 0.3888888888888889,
+            "recall": 0.21875,
+            "f1": 0.28,
+            "support": 32
+          },
+          "lodging": {
+            "precision": 0.27380952380952384,
+            "recall": 0.71875,
+            "f1": 0.39655172413793105,
+            "support": 32
+          },
+          "utilities": {
+            "precision": 0.8,
+            "recall": 0.25,
+            "f1": 0.38095238095238093,
+            "support": 32
+          }
+        },
+        "confusion_matrix": [
+          [
+            7,
+            2,
+            22,
+            1
+          ],
+          [
+            2,
+            7,
+            22,
+            1
+          ],
+          [
+            4,
+            5,
+            23,
+            0
+          ],
+          [
+            3,
+            4,
+            17,
+            8
+          ]
+        ],
+        "inference_latency_ms_per_row": 0.0038600232983299065
       }
     }
   },
   "forecasting": {
-    "train_count": 200,
-    "test_count": 40,
-    "naive": {
-      "mae_minor": 826.45,
-      "rmse_minor": 1246.6766421169525
+    "status": "evaluated",
+    "frequency": "weekly",
+    "observations": 92,
+    "rolling_origins": 84,
+    "models": {
+      "naive": {
+        "mae_minor": 2226.3571428571427,
+        "rmse_minor": 2753.3458996023624
+      },
+      "seasonal_naive": {
+        "mae_minor": 1382.0,
+        "rmse_minor": 1877.9869478221824
+      },
+      "moving_average_4": {
+        "mae_minor": 1365.610119047619,
+        "rmse_minor": 1845.7084935075616
+      },
+      "exponential_smoothing": {
+        "mae_minor": 1447.455430038397,
+        "rmse_minor": 1904.3966642034288
+      }
     },
-    "moving_average_7": {
-      "mae_minor": 1071.3428571428574,
-      "rmse_minor": 1174.1001613046096
-    },
-    "exponential_smoothing": {
-      "mae_minor": 1072.8694717054682,
-      "rmse_minor": 1174.6347312579342
-    },
-    "uncertainty": {
-      "method": "residual standard deviation",
-      "value_minor": 1190.4721134806136
-    }
+    "uncertainty_interval_minor": 3270.5675491350967
   },
   "anomaly_detection": {
-    "statistical_flags": [],
-    "duplicate_candidates": [],
-    "method": "interpretable z-score and exact-key duplicate candidates"
+    "synthetic_labeled_count": 10,
+    "method": "IsolationForest plus exact-key duplicate baseline",
+    "isolation_forest": {
+      "precision": 0.8,
+      "recall": 0.8,
+      "f1": 0.8000000000000002,
+      "flagged_count": 10
+    },
+    "duplicate_candidates": []
+  },
+  "artifact_versions": {
+    "tfidf_logistic_regression": "v2",
+    "tfidf_linear_svm": "v2"
+  },
+  "artifact_checksums": {
+    "tfidf_logistic_regression": "75fbbe5c4d2b33222c0d67d3a85706e7ebdac7a61744813c183e680e015a1987",
+    "tfidf_linear_svm": "59188a4e12976aac609f0201997f86952200d4b36b8c73a1546f5910311c9e80"
   }
 }

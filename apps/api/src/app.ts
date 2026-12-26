@@ -262,6 +262,30 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
     })
   );
   router.post(
+    "/ml/classify",
+    asyncRoute(async (req, res) => {
+      const descriptions = Array.isArray(req.body?.descriptions) ? req.body.descriptions.map(String) : [];
+      if (!descriptions.length || descriptions.length > 50)
+        return res.status(400).json(fail("INVALID_ML_REQUEST", "Provide between 1 and 50 descriptions."));
+      const serviceUrl = process.env.ML_SERVICE_URL;
+      if (!serviceUrl)
+        return res.status(503).json(fail("ML_INFERENCE_UNAVAILABLE", "ML inference service is not configured."));
+      try {
+        const response = await fetch(`${serviceUrl}/v1/ml/classify`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ descriptions }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok)
+          return res.status(503).json(fail("ML_INFERENCE_UNAVAILABLE", payload.detail || "ML inference failed."));
+        return res.json(ok(payload));
+      } catch {
+        return res.status(503).json(fail("ML_INFERENCE_UNAVAILABLE", "ML inference service is unavailable."));
+      }
+    })
+  );
+  router.post(
     "/assistant/query",
     asyncRoute(async (req, res) => {
       const message = String(req.body?.message || "").trim();

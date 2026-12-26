@@ -32,6 +32,7 @@ services:
       AUTH_REQUIRED: "1"
       AI_SERVICE_URL: http://ai:8000
       AI_SERVICE_TOKEN: ${SPLITEASE_INTERNAL_TOKEN:-local-compose-only}
+      ML_SERVICE_URL: http://ml:8001
     depends_on:
       mongo-init:
         condition: service_completed_successfully
@@ -56,6 +57,14 @@ services:
       SPLITEASE_INTERNAL_TOKEN: ${SPLITEASE_INTERNAL_TOKEN:-local-compose-only}
     volumes:
       - splitease-receipts:/service/data/receipts
+
+  ml:
+    build:
+      context: services/ml
+      dockerfile: Dockerfile
+    depends_on:
+      api:
+        condition: service_started
 
   web:
     build:

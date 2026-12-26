@@ -67,6 +67,8 @@ export const api = {
     request<PreciseExpense>("/precise-expenses", { method: "POST", body: JSON.stringify(input) }),
   summary: (name: string) => request<GroupSummary>(`/groups/${encodeURIComponent(name)}/summary`),
   mlEvaluation: () => request<Record<string, any>>("/ml/evaluation"),
+  classifyDescriptions: (descriptions: string[]) =>
+    request<Record<string, any>>("/ml/classify", { method: "POST", body: JSON.stringify({ descriptions }) }),
   assistant: (groupName: string, message: string, action?: "draft") =>
     request<Record<string, any>>("/assistant/query", {
       method: "POST",
