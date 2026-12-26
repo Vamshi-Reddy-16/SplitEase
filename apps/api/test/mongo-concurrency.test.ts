@@ -72,8 +72,19 @@ run("Mongo replica-set settlement mutations remain zero-sum under concurrency", 
       amountMinor: "5000",
       idempotencyKey: replayKey,
     };
-    const first = await mongoRepositories.settlements.createAtomic!(replayInput, group.id, `owner-${suffix}`, "same");
-    const second = await mongoRepositories.settlements.createAtomic!(replayInput, group.id, `owner-${suffix}`, "same");
+    const replayHash = String((active[0] as any).requestHash);
+    const first = await mongoRepositories.settlements.createAtomic!(
+      replayInput,
+      group.id,
+      `owner-${suffix}`,
+      replayHash
+    );
+    const second = await mongoRepositories.settlements.createAtomic!(
+      replayInput,
+      group.id,
+      `owner-${suffix}`,
+      replayHash
+    );
     assert.equal(first.id, second.id);
     await assert.rejects(
       mongoRepositories.settlements.createAtomic!(
