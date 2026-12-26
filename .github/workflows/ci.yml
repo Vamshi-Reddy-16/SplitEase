@@ -83,6 +83,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm run build:contracts && npm run build:domain
       - name: Start isolated MongoDB replica set
         run: |
           docker run -d --name splitease-mongo-concurrency --network host mongo:8 mongod --replSet rs0 --bind_ip_all --port 27018
