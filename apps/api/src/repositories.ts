@@ -19,6 +19,7 @@ export interface Repositories {
   preciseExpenses: {
     list(groupName?: string): Promise<PreciseExpense[]>;
     findByIdempotencyKey(key: string): Promise<PreciseExpense | null>;
+    reverse(id: string): Promise<PreciseExpense | null>;
     create(
       input: CreatePreciseExpenseInput,
       allocations: { member: string; amountMinor: string }[]
@@ -76,6 +77,12 @@ export class MemoryRepositories implements Repositories {
     list: async (groupName?: string) =>
       this.preciseExpensesData.filter((expense) => !groupName || expense.groupName === groupName),
     findByIdempotencyKey: async (key: string) => this.preciseIdempotency.get(key) ?? null,
+    reverse: async (id: string) => {
+      const expense = this.preciseExpensesData.find((item) => item.id === id);
+      if (!expense || expense.reversedAt) return expense ?? null;
+      expense.reversedAt = now();
+      return expense;
+    },
     create: async (input: CreatePreciseExpenseInput, allocations: { member: string; amountMinor: string }[]) => {
       const expense: PreciseExpense = {
         id: crypto.randomUUID(),
@@ -156,6 +163,10 @@ export const mongoRepositories: Repositories = {
       (await preciseExpenseModel.find((groupName ? { groupName } : {}) as any).sort({ createdAt: 1 })).map(map),
     findByIdempotencyKey: async (key) => {
       const value = await preciseExpenseModel.findOne({ idempotencyKey: key } as any);
+      return value ? map(value) : null;
+    },
+    reverse: async (id) => {
+      const value = await (preciseExpenseModel as any).findByIdAndUpdate(id, { reversedAt: new Date() }, { new: true });
       return value ? map(value) : null;
     },
     create: async (input, allocations) => map(await preciseExpenseModel.create({ ...input, allocations })),

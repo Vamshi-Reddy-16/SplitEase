@@ -25,6 +25,12 @@ test("v1 API creates a group, expense, and authoritative summary", async () => {
   const summary = (await (await fetch(`${base}/api/v1/groups/Trip/summary`)).json()) as any;
   assert.equal(summary.data.balances.A.net, 5);
   assert.equal(summary.data.settlements[0].from, "B");
+  const paged = (await (await fetch(`${base}/api/v1/expenses?groupName=Trip&page=1&pageSize=1`)).json()) as any;
+  assert.equal(paged.data.total, 1);
+  assert.equal(paged.data.items[0].description, "Meal");
+  const csv = await fetch(`${base}/api/v1/groups/Trip/expenses.csv`);
+  assert.equal(csv.status, 200);
+  assert.match(await csv.text(), /description,amount,payer,participants,createdAt/);
   server.close();
 });
 
@@ -46,6 +52,7 @@ test("precise expense API persists paise allocations for every supported strateg
     { strategy: "percentage", splitAmong: ["A", "B", "C"], percentages: { A: "25", B: "25", C: "50" } },
     { strategy: "weighted", splitAmong: ["A", "B", "C"], weights: { A: "1", B: "2", C: "3" } },
   ];
+  let firstId = "";
   for (const [index, split] of cases.entries()) {
     const response = await fetch(
       `${base}/api/v1/precise-expenses`,
@@ -61,11 +68,20 @@ test("precise expense API persists paise allocations for every supported strateg
     );
     assert.equal(response.status, 201);
     const body = (await response.json()) as any;
+    if (index === 0) firstId = body.data.id;
     assert.equal(
       body.data.allocations.reduce((sum: bigint, item: any) => sum + BigInt(item.amountMinor), 0n),
       1001n
     );
   }
+  const summary = await fetch(`${base}/api/v1/groups/Precise/precise-summary`);
+  assert.equal(summary.status, 200);
+  const summaryBody = (await summary.json()) as any;
+  assert.equal(summaryBody.data.currencies.INR.balances.A.netMinor, "2920");
+  const reversed = await fetch(`${base}/api/v1/precise-expenses/${firstId}/reverse`, { method: "POST" });
+  assert.equal(reversed.status, 200);
+  const afterReverse = (await (await fetch(`${base}/api/v1/groups/Precise/precise-summary`)).json()) as any;
+  assert.equal(afterReverse.data.expenses.filter((item: any) => !item.reversedAt).length, 3);
   const duplicate = await fetch(
     `${base}/api/v1/precise-expenses`,
     json({

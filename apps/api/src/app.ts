@@ -160,11 +160,26 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   );
   router.get(
     "/expenses",
-    asyncRoute(async (req, res) =>
-      res.json(
-        ok(await repositories.expenses.list(typeof req.query.groupName === "string" ? req.query.groupName : undefined))
-      )
-    )
+    asyncRoute(async (req, res) => {
+      let expenses = await repositories.expenses.list(
+        typeof req.query.groupName === "string" ? req.query.groupName : undefined
+      );
+      const query = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+      if (query)
+        expenses = expenses.filter((expense) =>
+          `${expense.description} ${expense.payer}`.toLowerCase().includes(query)
+        );
+      expenses.sort((a, b) =>
+        req.query.sort === "amount" ? b.amount - a.amount : b.createdAt.localeCompare(a.createdAt)
+      );
+      if (req.query.page || req.query.pageSize) {
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 25));
+        const start = (page - 1) * pageSize;
+        return res.json(ok({ items: expenses.slice(start, start + pageSize), page, pageSize, total: expenses.length }));
+      }
+      return res.json(ok(expenses));
+    })
   );
   router.post(
     "/expenses",
@@ -187,6 +202,60 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       const group = await repositories.groups.findByName(String(req.params.name));
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
       return res.json(ok(await repositories.preciseExpenses.list(group.name)));
+    })
+  );
+  router.get(
+    "/groups/:name/precise-summary",
+    asyncRoute(async (req, res) => {
+      const group = await repositories.groups.findByName(String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      const expenses = (await repositories.preciseExpenses.list(group.name)).filter((expense) => !expense.reversedAt);
+      const currencies = [...new Set(expenses.map((expense) => expense.currency))];
+      const summaries: Record<string, unknown> = {};
+      for (const currency of currencies) {
+        const balances = Object.fromEntries(
+          group.members.map((member) => [member, { paidMinor: 0n, shareMinor: 0n, netMinor: 0n }])
+        ) as Record<string, { paidMinor: bigint; shareMinor: bigint; netMinor: bigint }>;
+        for (const expense of expenses.filter((item) => item.currency === currency)) {
+          balances[expense.payer]!.paidMinor += BigInt(expense.amountMinor);
+          for (const allocation of expense.allocations)
+            balances[allocation.member]!.shareMinor += BigInt(allocation.amountMinor);
+        }
+        for (const balance of Object.values(balances)) balance.netMinor = balance.paidMinor - balance.shareMinor;
+        const creditors = Object.entries(balances)
+          .filter(([, balance]) => balance.netMinor > 0n)
+          .map(([member, balance]) => ({ member, amount: balance.netMinor }));
+        const debtors = Object.entries(balances)
+          .filter(([, balance]) => balance.netMinor < 0n)
+          .map(([member, balance]) => ({ member, amount: -balance.netMinor }));
+        const settlements: { from: string; to: string; amountMinor: string }[] = [];
+        let creditorIndex = 0;
+        let debtorIndex = 0;
+        while (creditorIndex < creditors.length && debtorIndex < debtors.length) {
+          const creditor = creditors[creditorIndex]!;
+          const debtor = debtors[debtorIndex]!;
+          const amount = creditor.amount < debtor.amount ? creditor.amount : debtor.amount;
+          settlements.push({ from: debtor.member, to: creditor.member, amountMinor: amount.toString() });
+          creditor.amount -= amount;
+          debtor.amount -= amount;
+          if (creditor.amount === 0n) creditorIndex++;
+          if (debtor.amount === 0n) debtorIndex++;
+        }
+        summaries[currency] = {
+          balances: Object.fromEntries(
+            Object.entries(balances).map(([member, balance]) => [
+              member,
+              {
+                paidMinor: balance.paidMinor.toString(),
+                shareMinor: balance.shareMinor.toString(),
+                netMinor: balance.netMinor.toString(),
+              },
+            ])
+          ),
+          settlements,
+        };
+      }
+      return res.json(ok({ group, expenses, currencies: summaries }));
     })
   );
   router.post(
@@ -246,6 +315,14 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       }
     })
   );
+  router.post(
+    "/precise-expenses/:id/reverse",
+    asyncRoute(async (req, res) => {
+      const expense = await repositories.preciseExpenses.reverse(String(req.params.id));
+      if (!expense) return res.status(404).json(fail("EXPENSE_NOT_FOUND", "Expense not found."));
+      return res.json(ok(expense));
+    })
+  );
   router.get(
     "/groups/:name/summary",
     asyncRoute(async (req, res) => {
@@ -262,6 +339,33 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
           totalSpending: expenses.reduce((sum, expense) => sum + expense.amount, 0),
         })
       );
+    })
+  );
+  router.get(
+    "/groups/:name/expenses.csv",
+    asyncRoute(async (req, res) => {
+      const group = await repositories.groups.findByName(String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      const escape = (value: string | number) => {
+        const text = String(value);
+        const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
+        return `"${safe.replaceAll('"', '""')}"`;
+      };
+      const expenses = await repositories.expenses.list(group.name);
+      const lines = ["description,amount,payer,participants,createdAt"];
+      for (const expense of expenses)
+        lines.push(
+          [expense.description, expense.amount, expense.payer, expense.splitAmong.join("; "), expense.createdAt]
+            .map(escape)
+            .join(",")
+        );
+      res
+        .type("text/csv")
+        .setHeader(
+          "Content-Disposition",
+          `attachment; filename="${group.name.replace(/[^a-z0-9_-]/gi, "_")}-expenses.csv"`
+        );
+      return res.send(`${lines.join("\n")}\n`);
     })
   );
   app.use("/api/v1", router);
