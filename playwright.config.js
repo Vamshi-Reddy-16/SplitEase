@@ -2,7 +2,7 @@ const { defineConfig, devices } = require("playwright/test");
 
 module.exports = defineConfig({
   testDir: "./tests",
-  testMatch: /browser-(smoke|auth|receipt)\.spec\.js/,
+  testMatch: /browser-(smoke|auth|receipt|account)\.spec\.js/,
   timeout: 30000,
   workers: 1,
   outputDir: "test-results",

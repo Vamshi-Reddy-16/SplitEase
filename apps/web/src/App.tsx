@@ -16,6 +16,7 @@ import {
   Repeat2,
   Search,
   Sun,
+  Settings,
   Users,
   X,
 } from "lucide-react";
@@ -97,6 +98,10 @@ function Shell({ children }: { children: React.ReactNode }) {
           <NavLink to="/reports" onClick={() => setOpen(false)}>
             <FileText size={18} />
             Reports
+          </NavLink>
+          <NavLink to="/settings" onClick={() => setOpen(false)}>
+            <Settings size={18} />
+            Settings
           </NavLink>
         </nav>
         <div className="sidebar-foot">
@@ -881,8 +886,15 @@ function Assistant() {
   const [message, setMessage] = useState("");
   const [groupName, setGroupName] = useState("");
   const [result, setResult] = useState<any>(null);
+  const [conversationId, setConversationId] = useState<string>();
+  const conversations = useQuery({ queryKey: ["conversations"], queryFn: api.conversations });
   const mutation = useMutation({
-    mutationFn: () => api.assistant(groupName || groups.data?.[0]?.name || "", message, "draft"),
+    mutationFn: () => api.assistant(groupName || groups.data?.[0]?.name || "", message, "draft", conversationId),
+    onSuccess: (value) => {
+      setResult(value);
+      if (value.conversationId) setConversationId(value.conversationId);
+      conversations.refetch();
+    },
   });
   const confirm = useMutation({
     mutationFn: () => api.confirmAssistantDraft(groupName || groups.data?.[0]?.name || "", result.draft),
@@ -901,6 +913,38 @@ function Assistant() {
         </div>
       </div>
       <section className="panel">
+        <div className="toolbar">
+          <label>
+            Conversation
+            <select
+              value={conversationId || ""}
+              onChange={(event) => {
+                setConversationId(event.target.value || undefined);
+                setResult(null);
+              }}
+            >
+              <option value="">New conversation</option>
+              {conversations.data?.map((item: any) => (
+                <option key={item.id} value={item.id}>
+                  {item.groupName} · {new Date(item.updatedAt).toLocaleString()}
+                </option>
+              ))}
+            </select>
+          </label>
+          {conversationId && (
+            <button
+              className="secondary-button"
+              onClick={async () => {
+                await api.deleteConversation(conversationId);
+                setConversationId(undefined);
+                setResult(null);
+                conversations.refetch();
+              }}
+            >
+              Delete conversation
+            </button>
+          )}
+        </div>
         <label>
           Group
           <select
@@ -941,6 +985,15 @@ function Assistant() {
             )}
           </div>
         )}
+        {conversationId &&
+          conversations.data
+            ?.find((item: any) => item.id === conversationId)
+            ?.messages?.map((item: any, index: number) => (
+              <div className="expense-row" key={`${item.createdAt}-${index}`}>
+                <strong>{item.role === "user" ? "You" : "Assistant"}</strong>
+                <span>{item.content}</span>
+              </div>
+            ))}
       </section>
     </>
   );
@@ -1311,6 +1364,13 @@ function Notifications() {
 function Reports() {
   const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
   const group = groups.data?.[0];
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const report = useQuery({
+    queryKey: ["report", group?.name, from, to],
+    queryFn: () => api.report(group!.name, from, to),
+    enabled: Boolean(group),
+  });
   const settlements = useQuery({
     queryKey: ["settlements", group?.name],
     queryFn: () => api.settlements(group!.name),
@@ -1325,15 +1385,39 @@ function Reports() {
           <p>Download the authorized group expense statement or review bookkeeping settlements.</p>
         </div>
         {group && (
-          <a className="primary-button" href={`/api/v1/groups/${encodeURIComponent(group.name)}/expenses.csv`}>
+          <a
+            className="primary-button"
+            href={`/api/v1/groups/${encodeURIComponent(group.name)}/expenses.csv?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) })}`}
+          >
             Export CSV
           </a>
         )}
       </div>
+      <section className="panel report-controls">
+        <label>
+          From <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+        </label>
+        <label>
+          To <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+        </label>
+        <button className="secondary-button" onClick={() => window.print()}>
+          Print statement
+        </button>
+      </section>
       <section className="panel">
+        <h3>Member statement</h3>
+        {report.data?.contributions &&
+          Object.entries(report.data.contributions).map(([member, value]: any) => (
+            <div className="expense-row" key={member}>
+              <strong>{member}</strong>
+              <span>
+                Paid {value.paidMinor} paise · Allocated {value.allocatedMinor} paise · Net {value.netMinor} paise
+              </span>
+            </div>
+          ))}
         <h3>Settlement history</h3>
-        {settlements.data?.length ? (
-          settlements.data.map((item: any) => (
+        {report.data?.settlements?.length ? (
+          report.data.settlements.map((item: any) => (
             <div className="expense-row" key={item.id}>
               <div>
                 <strong>
@@ -1348,6 +1432,91 @@ function Reports() {
         ) : (
           <div className="empty">No settlements recorded.</div>
         )}
+      </section>
+    </>
+  );
+}
+function SettingsPage() {
+  const me = useQuery({ queryKey: ["auth", "me"], queryFn: api.auth.me });
+  const sessions = useQuery({ queryKey: ["sessions"], queryFn: api.auth.sessions });
+  const [displayName, setDisplayName] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const profile = useMutation({ mutationFn: () => api.auth.updateProfile(displayName), onSuccess: () => me.refetch() });
+  const password = useMutation({
+    mutationFn: () => api.auth.changePassword(currentPassword, newPassword),
+    onSuccess: () => {
+      setCurrentPassword("");
+      setNewPassword("");
+      sessions.refetch();
+    },
+  });
+  useEffect(() => {
+    if (me.data) setDisplayName(me.data.displayName);
+  }, [me.data]);
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">ACCOUNT</span>
+          <h2>Profile and security</h2>
+          <p>Manage your identity and active sessions.</p>
+        </div>
+      </div>
+      <section className="panel">
+        <h3>Profile</h3>
+        <label>
+          Display name
+          <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+        </label>
+        <button className="primary-button" onClick={() => profile.mutate()} disabled={profile.isPending}>
+          Save profile
+        </button>
+      </section>
+      <section className="panel">
+        <h3>Change password</h3>
+        <label>
+          Current password
+          <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+        </label>
+        <label>
+          New password
+          <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
+        </label>
+        <button className="primary-button" onClick={() => password.mutate()} disabled={password.isPending}>
+          Update password
+        </button>
+      </section>
+      <section className="panel">
+        <h3>Active sessions</h3>
+        <button
+          className="secondary-button"
+          onClick={async () => {
+            await api.auth.revokeOthers();
+            sessions.refetch();
+          }}
+        >
+          Revoke other sessions
+        </button>
+        {sessions.data?.sessions?.map((session: any) => (
+          <div className="expense-row" key={session.id}>
+            <span>
+              {session.id === sessions.data?.currentSessionId ? "Current session" : "Other session"} · expires{" "}
+              {new Date(session.expiresAt).toLocaleString()}
+            </span>
+            {session.id !== sessions.data?.currentSessionId && (
+              <button
+                className="text-link"
+                onClick={async () => {
+                  await api.auth.revokeSession(session.id);
+                  sessions.refetch();
+                }}
+              >
+                Revoke
+              </button>
+            )}
+          </div>
+        ))}
       </section>
     </>
   );
@@ -1369,6 +1538,7 @@ export default function App() {
           <Route path="/activity" element={<Activity />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/reports" element={<Reports />} />
+          <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </Shell>
     </AuthGate>

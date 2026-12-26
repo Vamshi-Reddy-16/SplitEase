@@ -316,3 +316,94 @@ test("recurring expenses and activity records persist with pause and resume stat
   );
   server.close();
 });
+
+test("assistant conversations, profile settings, session revocation, and reports are owner-scoped", async () => {
+  const repositories = new MemoryRepositories();
+  const authStore = new MemoryAuthStore();
+  const server = createApiApp(repositories, [], { authStore, authRequired: true }).listen(0);
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const register = async (email: string) => {
+    const response = await fetch(`${base}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, displayName: email.split("@")[0], password: "SecurePassword123!" }),
+    });
+    const body = (await response.json()) as any;
+    const cookieHeader = response.headers.get("set-cookie");
+    if (!cookieHeader) throw new Error("Registration did not return a session cookie.");
+    return {
+      cookie: cookieHeader.split(";")[0] as string,
+      csrf: String(body.data.csrfToken),
+      user: body.data.user,
+    };
+  };
+  const first = await register("owner@example.test");
+  const second = await register("other@example.test");
+  const post = (value: unknown, session: typeof first) => ({
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: session.cookie, "x-csrf-token": session.csrf },
+    body: JSON.stringify(value),
+  });
+  await fetch(`${base}/api/v1/groups`, post({ name: "Report Group", members: ["owner", "other"] }, first));
+  const conversation = await fetch(
+    `${base}/api/v1/assistant/conversations`,
+    post({ groupName: "Report Group" }, first)
+  );
+  assert.equal(conversation.status, 201);
+  const conversationId = ((await conversation.json()) as any).data.id;
+  const queried = await fetch(
+    `${base}/api/v1/assistant/query`,
+    post({ groupName: "Report Group", message: "How much have we spent?", conversationId }, first)
+  );
+  assert.equal(queried.status, 200);
+  const history = await fetch(`${base}/api/v1/assistant/conversations/${conversationId}`, {
+    headers: { cookie: first.cookie },
+  });
+  assert.equal(((await history.json()) as any).data.messages.length, 2);
+  const denied = await fetch(`${base}/api/v1/assistant/conversations/${conversationId}`, {
+    headers: { cookie: second.cookie },
+  });
+  assert.equal(denied.status, 404);
+  const profile = await fetch(`${base}/api/v1/auth/me/profile`, {
+    ...post({ displayName: "Updated owner" }, first),
+    method: "PATCH",
+  });
+  assert.equal(profile.status, 200);
+  const sessions = await fetch(`${base}/api/v1/auth/me/sessions`, { headers: { cookie: first.cookie } });
+  assert.equal(sessions.status, 200);
+  const password = await fetch(
+    `${base}/api/v1/auth/me/password`,
+    post({ currentPassword: "SecurePassword123!", newPassword: "AnotherSecurePassword123!" }, first)
+  );
+  assert.equal(password.status, 200);
+  await fetch(
+    `${base}/api/v1/precise-expenses`,
+    post(
+      {
+        groupName: "Report Group",
+        description: "Lunch",
+        amountMinor: "1200",
+        currency: "INR",
+        payer: "owner",
+        splitAmong: ["owner", "other"],
+        strategy: "equal",
+        idempotencyKey: "report-expense-1",
+      },
+      first
+    )
+  );
+  const report = await fetch(`${base}/api/v1/groups/Report%20Group/reports?from=2026-01-01&to=2027-01-01`, {
+    headers: { cookie: first.cookie },
+  });
+  assert.equal(report.status, 200);
+  assert.equal(((await report.json()) as any).data.expenses.length, 1);
+  const deleted = await fetch(`${base}/api/v1/assistant/conversations/${conversationId}`, {
+    method: "DELETE",
+    headers: { cookie: first.cookie, "x-csrf-token": first.csrf },
+  });
+  assert.equal(deleted.status, 200);
+  server.close();
+});

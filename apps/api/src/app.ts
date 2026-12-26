@@ -163,6 +163,59 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
     })
   );
   if (authRequired) app.use("/api/v1", requireAuth, csrf);
+  app.patch(
+    "/api/v1/auth/me/profile",
+    asyncRoute(async (req, res) => {
+      const auth = (req as any).auth;
+      const displayName = String(req.body?.displayName || "").trim();
+      if (!displayName || displayName.length < 2 || displayName.length > 120)
+        return res.status(400).json(fail("INVALID_PROFILE", "Display name must contain 2–120 characters."));
+      const user = await authStore?.updateUserProfile(auth.user.id, displayName);
+      return user ? res.json(ok({ user })) : res.status(404).json(fail("USER_NOT_FOUND", "User not found."));
+    })
+  );
+  app.post(
+    "/api/v1/auth/me/password",
+    asyncRoute(async (req, res) => {
+      const auth = (req as any).auth;
+      const current = await authStore?.findUserByEmail(auth.user.email);
+      const oldPassword = String(req.body?.currentPassword || "");
+      const newPassword = String(req.body?.newPassword || "");
+      if (!current || !(await verifyPassword(oldPassword, current.passwordHash)))
+        return res.status(400).json(fail("INVALID_PASSWORD", "Current password is incorrect."));
+      try {
+        await authStore?.updatePassword(auth.user.id, await hashPassword(newPassword));
+      } catch (error: any) {
+        return res.status(400).json(fail("INVALID_PASSWORD", error.message));
+      }
+      await authStore?.deleteOtherSessions(auth.user.id, auth.session.token);
+      return res.json(ok({ changed: true }));
+    })
+  );
+  app.get(
+    "/api/v1/auth/me/sessions",
+    asyncRoute(async (req, res) => {
+      const auth = (req as any).auth;
+      return res.json(ok({ sessions: await authStore?.listSessions(auth.user.id), currentSessionId: auth.session.id }));
+    })
+  );
+  app.delete(
+    "/api/v1/auth/me/sessions/:id",
+    asyncRoute(async (req, res) => {
+      const auth = (req as any).auth;
+      if (String(req.params.id) === String(auth.session.id))
+        return res.status(400).json(fail("CURRENT_SESSION", "Sign out from the current device instead."));
+      return res.json(ok({ revoked: await authStore?.deleteSessionById(String(req.params.id), auth.user.id) }));
+    })
+  );
+  app.post(
+    "/api/v1/auth/me/sessions/revoke-others",
+    asyncRoute(async (req, res) => {
+      const auth = (req as any).auth;
+      await authStore?.deleteOtherSessions(auth.user.id, auth.session.token);
+      return res.json(ok({ revoked: true }));
+    })
+  );
   app.get("/api/health", (_req, res) => res.json(ok({ status: "ok" })));
   app.get(
     "/api/ready",
@@ -217,6 +270,22 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       }
     }
     return event;
+  };
+  const dateRange = (req: express.Request) => {
+    const from = req.query.from ? new Date(String(req.query.from)) : null;
+    const to = req.query.to ? new Date(String(req.query.to)) : null;
+    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime())))
+      throw Object.assign(new Error("Dates must be valid ISO values."), { status: 400, code: "INVALID_DATE_RANGE" });
+    if (from && to && from > to)
+      throw Object.assign(new Error("The report start date must precede its end date."), {
+        status: 400,
+        code: "INVALID_DATE_RANGE",
+      });
+    return { from, to };
+  };
+  const inRange = (createdAt: string, range: { from: Date | null; to: Date | null }) => {
+    const value = new Date(createdAt);
+    return (!range.from || value >= range.from) && (!range.to || value <= range.to);
   };
   router.get(
     "/groups",
@@ -294,9 +363,64 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         return res.status(400).json(fail("INVALID_ASSISTANT_REQUEST", "A message and group are required."));
       const group = await accessibleGroup(req, groupName);
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
-      if (req.body?.action === "draft")
-        return res.json(ok({ draft: parseExpenseDraft(message, group), mode: "fixture" }));
-      return res.json(ok(answerAuthorizedQuestion(message, group, await repositories.expenses.list(group.name))));
+      const userId = authenticatedUserId(req);
+      let conversation = req.body?.conversationId
+        ? await repositories.conversations.findById(String(req.body.conversationId), userId || "")
+        : null;
+      if (req.body?.conversationId && !conversation)
+        return res.status(404).json(fail("CONVERSATION_NOT_FOUND", "Conversation not found."));
+      if (!conversation && userId) conversation = await repositories.conversations.create(userId, group.id, group.name);
+      if (conversation && userId)
+        await repositories.conversations.append(conversation.id, userId, {
+          role: "user",
+          content: message,
+          createdAt: new Date().toISOString(),
+        });
+      const response =
+        req.body?.action === "draft"
+          ? { draft: parseExpenseDraft(message, group), mode: "fixture" }
+          : answerAuthorizedQuestion(message, group, await repositories.expenses.list(group.name));
+      if (conversation && userId)
+        await repositories.conversations.append(conversation.id, userId, {
+          role: "assistant",
+          content: JSON.stringify(response),
+          createdAt: new Date().toISOString(),
+        });
+      return res.json(ok({ ...response, conversationId: conversation?.id, mode: (response as any).mode || "fixture" }));
+    })
+  );
+  router.get(
+    "/assistant/conversations",
+    asyncRoute(async (req, res) => res.json(ok(await repositories.conversations.list(authenticatedUserId(req) || ""))))
+  );
+  router.post(
+    "/assistant/conversations",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.body?.groupName || ""));
+      const userId = authenticatedUserId(req);
+      if (!group || !userId) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      return res.status(201).json(ok(await repositories.conversations.create(userId, group.id, group.name)));
+    })
+  );
+  router.get(
+    "/assistant/conversations/:id",
+    asyncRoute(async (req, res) => {
+      const conversation = await repositories.conversations.findById(
+        String(req.params.id),
+        authenticatedUserId(req) || ""
+      );
+      return conversation
+        ? res.json(ok(conversation))
+        : res.status(404).json(fail("CONVERSATION_NOT_FOUND", "Conversation not found."));
+    })
+  );
+  router.delete(
+    "/assistant/conversations/:id",
+    asyncRoute(async (req, res) => {
+      const removed = await repositories.conversations.remove(String(req.params.id), authenticatedUserId(req) || "");
+      return removed
+        ? res.json(ok({ deleted: true }))
+        : res.status(404).json(fail("CONVERSATION_NOT_FOUND", "Conversation not found."));
     })
   );
   router.post(
@@ -969,7 +1093,10 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
     asyncRoute(async (req, res) => {
       const group = await accessibleGroup(req, String(req.params.name));
       if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
-      return res.json(ok(await repositories.settlements.list(group.id)));
+      const range = dateRange(req);
+      return res.json(
+        ok((await repositories.settlements.list(group.id)).filter((item) => inRange(item.createdAt, range)))
+      );
     })
   );
   router.post(
@@ -1090,6 +1217,47 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
     })
   );
   router.get(
+    "/groups/:name/reports",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      const range = dateRange(req);
+      const precise = (await repositories.preciseExpenses.list(group.name)).filter((item) =>
+        inRange(item.createdAt, range)
+      );
+      const settlements = (await repositories.settlements.list(group.id)).filter((item) =>
+        inRange(item.createdAt, range)
+      );
+      const contributions: Record<string, { paidMinor: string; allocatedMinor: string; netMinor: string }> =
+        Object.fromEntries(
+          group.members.map((member) => [member, { paidMinor: "0", allocatedMinor: "0", netMinor: "0" }])
+        );
+      for (const expense of precise) {
+        if (expense.reversedAt) continue;
+        const row = contributions[expense.payer] || { paidMinor: "0", allocatedMinor: "0", netMinor: "0" };
+        row.paidMinor = (BigInt(row.paidMinor) + BigInt(expense.amountMinor)).toString();
+        contributions[expense.payer] = row;
+        for (const allocation of expense.allocations) {
+          const member = contributions[allocation.member] || { paidMinor: "0", allocatedMinor: "0", netMinor: "0" };
+          member.allocatedMinor = (BigInt(member.allocatedMinor) + BigInt(allocation.amountMinor)).toString();
+          contributions[allocation.member] = member;
+        }
+      }
+      for (const row of Object.values(contributions))
+        row.netMinor = (BigInt(row.paidMinor) - BigInt(row.allocatedMinor)).toString();
+      return res.json(
+        ok({
+          group,
+          from: req.query.from || null,
+          to: req.query.to || null,
+          expenses: precise,
+          settlements,
+          contributions,
+        })
+      );
+    })
+  );
+  router.get(
     "/groups/:name/expenses.csv",
     asyncRoute(async (req, res) => {
       const group = await accessibleGroup(req, String(req.params.name));
@@ -1099,7 +1267,10 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
         return `"${safe.replaceAll('"', '""')}"`;
       };
-      const expenses = await repositories.expenses.list(group.name);
+      const range = dateRange(req);
+      const expenses = (await repositories.expenses.list(group.name)).filter((expense) =>
+        inRange(expense.createdAt, range)
+      );
       const lines = ["description,amount,payer,participants,createdAt"];
       for (const expense of expenses)
         lines.push(
@@ -1119,13 +1290,13 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
   app.use("/api/v1", router);
   app.use((req, res) => res.status(404).json(fail("NOT_FOUND", "Not found.")));
   app.use((error: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    const status = error.message === "Origin is not allowed by CORS." ? 403 : 500;
+    const status = error.message === "Origin is not allowed by CORS." ? 403 : error.status || 500;
     res
       .status(status)
       .json(
         fail(
-          status === 403 ? "CORS_DENIED" : "INTERNAL_ERROR",
-          status === 403 ? error.message : "Internal server error."
+          status === 403 ? "CORS_DENIED" : error.code || "INTERNAL_ERROR",
+          status === 403 || status === 400 ? error.message : "Internal server error."
         )
       );
   });

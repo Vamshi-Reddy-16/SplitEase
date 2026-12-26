@@ -56,6 +56,16 @@ export const api = {
       return data.user;
     },
     logout: () => request<{ loggedOut: boolean }>("/auth/logout", { method: "POST" }),
+    updateProfile: (displayName: string) =>
+      request<{ user: any }>("/auth/me/profile", { method: "PATCH", body: JSON.stringify({ displayName }) }),
+    changePassword: (currentPassword: string, newPassword: string) =>
+      request<{ changed: boolean }>("/auth/me/password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword }),
+      }),
+    sessions: () => request<{ sessions: any[]; currentSessionId?: string }>("/auth/me/sessions"),
+    revokeSession: (id: string) => request<{ revoked: boolean }>(`/auth/me/sessions/${id}`, { method: "DELETE" }),
+    revokeOthers: () => request<{ revoked: boolean }>("/auth/me/sessions/revoke-others", { method: "POST" }),
   },
   groups: () => request<Group[]>("/groups"),
   createGroup: (input: CreateGroupInput) => request<Group>("/groups", { method: "POST", body: JSON.stringify(input) }),
@@ -69,11 +79,14 @@ export const api = {
   mlEvaluation: () => request<Record<string, any>>("/ml/evaluation"),
   classifyDescriptions: (descriptions: string[]) =>
     request<Record<string, any>>("/ml/classify", { method: "POST", body: JSON.stringify({ descriptions }) }),
-  assistant: (groupName: string, message: string, action?: "draft") =>
+  assistant: (groupName: string, message: string, action?: "draft", conversationId?: string) =>
     request<Record<string, any>>("/assistant/query", {
       method: "POST",
-      body: JSON.stringify({ groupName, message, action }),
+      body: JSON.stringify({ groupName, message, action, conversationId }),
     }),
+  conversations: () => request<any[]>("/assistant/conversations"),
+  conversation: (id: string) => request<any>(`/assistant/conversations/${id}`),
+  deleteConversation: (id: string) => request<any>(`/assistant/conversations/${id}`, { method: "DELETE" }),
   confirmAssistantDraft: (groupName: string, draft: Record<string, any>) =>
     request<Record<string, any>>("/assistant/confirm", { method: "POST", body: JSON.stringify({ groupName, draft }) }),
   members: (groupName: string) =>
@@ -110,6 +123,10 @@ export const api = {
   generateRecurring: (groupName: string, id: string) =>
     request<any>(`/groups/${encodeURIComponent(groupName)}/recurring/${id}/generate`, { method: "POST" }),
   settlements: (groupName: string) => request<any[]>(`/groups/${encodeURIComponent(groupName)}/settlements`),
+  report: (groupName: string, from?: string, to?: string) =>
+    request<any>(
+      `/groups/${encodeURIComponent(groupName)}/reports?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) })}`
+    ),
   notifications: () => request<any[]>("/notifications"),
   readNotification: (id: string) => request<any>(`/notifications/${id}/read`, { method: "POST" }),
   receipts: (groupName: string) => request<any[]>(`/groups/${encodeURIComponent(groupName)}/receipts`),

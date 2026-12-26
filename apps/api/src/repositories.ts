@@ -79,7 +79,30 @@ export interface Repositories {
     update(id: string, groupId: string, ownerId: string, patch: Partial<ReceiptRecord>): Promise<ReceiptRecord | null>;
     remove(id: string, groupId: string, ownerId: string): Promise<ReceiptRecord | null>;
   };
+  conversations: {
+    list(userId: string): Promise<Conversation[]>;
+    findById(id: string, userId: string): Promise<Conversation | null>;
+    create(userId: string, groupId: string, groupName: string): Promise<Conversation>;
+    append(id: string, userId: string, message: ConversationMessage): Promise<Conversation | null>;
+    remove(id: string, userId: string): Promise<boolean>;
+  };
 }
+
+export type ConversationMessage = {
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+  references?: string[];
+};
+export type Conversation = {
+  id: string;
+  userId: string;
+  groupId: string;
+  groupName: string;
+  messages: ConversationMessage[];
+  createdAt: string;
+  updatedAt: string;
+};
 
 const now = () => new Date().toISOString();
 export class MemoryRepositories implements Repositories {
@@ -109,6 +132,7 @@ export class MemoryRepositories implements Repositories {
     this.notificationsData = [];
     this.recurringData = [];
     this.receiptsData = [];
+    this.conversationsData = [];
   }
   groups = {
     list: async (ownerId?: string) => this.groupsData.filter((group) => !ownerId || group.ownerId === ownerId),
@@ -335,6 +359,42 @@ export class MemoryRepositories implements Repositories {
       return index < 0 ? null : (this.receiptsData.splice(index, 1)[0] ?? null);
     },
   };
+  private conversationsData: Conversation[] = [];
+  conversations = {
+    list: async (userId: string) =>
+      this.conversationsData
+        .filter((item) => item.userId === userId)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    findById: async (id: string, userId: string) =>
+      this.conversationsData.find((item) => item.id === id && item.userId === userId) ?? null,
+    create: async (userId: string, groupId: string, groupName: string) => {
+      const createdAt = now();
+      const value: Conversation = {
+        id: crypto.randomUUID(),
+        userId,
+        groupId,
+        groupName,
+        messages: [],
+        createdAt,
+        updatedAt: createdAt,
+      };
+      this.conversationsData.push(value);
+      return value;
+    },
+    append: async (id: string, userId: string, message: ConversationMessage) => {
+      const value = this.conversationsData.find((item) => item.id === id && item.userId === userId);
+      if (!value) return null;
+      value.messages.push(message);
+      value.updatedAt = message.createdAt;
+      return value;
+    },
+    remove: async (id: string, userId: string) => {
+      const index = this.conversationsData.findIndex((item) => item.id === id && item.userId === userId);
+      if (index < 0) return false;
+      this.conversationsData.splice(index, 1);
+      return true;
+    },
+  };
 }
 
 const groupModel: any =
@@ -469,6 +529,20 @@ const receiptModel: any =
         error: String,
       },
       { timestamps: true, collection: "receipts" }
+    )
+  );
+const conversationModel: any =
+  mongoose.models.SplitEaseConversation ||
+  mongoose.model<any>(
+    "SplitEaseConversation",
+    new Schema(
+      {
+        userId: { type: String, required: true, index: true },
+        groupId: String,
+        groupName: String,
+        messages: [{ role: String, content: String, createdAt: Date, references: [String] }],
+      },
+      { timestamps: true, collection: "assistant_conversations" }
     )
   );
 preciseExpenseModel.schema.index({ ownerId: 1, groupId: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
@@ -647,4 +721,42 @@ export const mongoRepositories: Repositories = {
       return value ? map(value) : null;
     },
   },
+  conversations: {
+    list: async (userId) =>
+      (await conversationModel.find({ userId }).sort({ updatedAt: -1 }).lean()).map(mapConversation),
+    findById: async (id, userId) => {
+      const value = await conversationModel.findOne({ _id: id, userId }).lean();
+      return value ? mapConversation(value) : null;
+    },
+    create: async (userId, groupId, groupName) =>
+      mapConversation(await conversationModel.create({ userId, groupId, groupName, messages: [] })),
+    append: async (id, userId, message) => {
+      const value = await conversationModel
+        .findOneAndUpdate(
+          { _id: id, userId },
+          { $push: { messages: message }, $set: { updatedAt: new Date() } },
+          { new: true }
+        )
+        .lean();
+      return value ? mapConversation(value) : null;
+    },
+    remove: async (id, userId) => Boolean(await conversationModel.deleteOne({ _id: id, userId })),
+  },
 };
+
+function mapConversation(value: any): Conversation {
+  return {
+    id: String(value._id),
+    userId: value.userId,
+    groupId: value.groupId,
+    groupName: value.groupName,
+    messages: (value.messages || []).map((item: any) => ({
+      role: item.role,
+      content: item.content,
+      createdAt: new Date(item.createdAt).toISOString(),
+      references: item.references,
+    })),
+    createdAt: new Date(value.createdAt).toISOString(),
+    updatedAt: new Date(value.updatedAt).toISOString(),
+  };
+}

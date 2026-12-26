@@ -53,7 +53,23 @@ For deterministic synthetic data, use `DEMO_MODE=1` in non-production only. Demo
 
 ## Environment variables
 
-Copy `.env.example` to `.env` and provide `MONGODB_URI` for a real database. Set `CORS_ORIGINS` to exact allowed origins. `PORT`, `NODE_ENV`, `SKIP_DATABASE`, and `DEMO_MODE` are also supported. Secrets are never logged.
+Copy `.env.example` to `.env` and provide `MONGODB_URI` for a real database. For Atlas, copy the connection string from the authorized Atlas project (the hostname must be the exact current cluster hostname), URL-encode reserved characters in the username/password, allow the client IP in Atlas Network Access, and use a database name, for example:
+
+```env
+MONGODB_URI=mongodb+srv://<username>:<url-encoded-password>@<cluster-host>/<database>?retryWrites=true&w=majority&appName=SplitEase
+```
+
+Verify the SRV hostname with `dig SRV _mongodb._tcp.<cluster-host>` and run the non-destructive application readiness check; never paste the URI into logs or commit it. Set `CORS_ORIGINS` to exact allowed origins. `PORT`, `NODE_ENV`, `SKIP_DATABASE`, and `DEMO_MODE` are also supported.
+
+Receipt and assistant Gemini adapters are disabled unless an authorized SplitEase key is configured in the AI service environment:
+
+```env
+SPLITEASE_GEMINI_API_KEY=<authorized-key>
+SPLITEASE_GEMINI_MODEL=<supported-model-id>
+AI_SERVICE_TOKEN=<shared-internal-service-token>
+```
+
+Use the model identifier supported by the currently installed Google SDK and keep these values in an untracked `.env`; the fixture provider remains the credential-free verification path. No live Atlas or Gemini request is claimed by the release-candidate tests.
 
 ## Verification
 

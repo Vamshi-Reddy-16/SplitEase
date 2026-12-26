@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0-rc.2 candidate
+
+- Added persistent, owner-scoped assistant conversations with retrieval, history, and deletion.
+- Added profile editing, password changes with session rotation, active-session listing, and session revocation.
+- Added date-filtered group reports with member contribution statements, authorized CSV export, and print support.
+- Added authenticated API regression coverage and a 12-test desktop/tablet/mobile browser matrix for these workflows.
+
+Live Atlas and Gemini execution remain configuration-dependent and are not claimed as verified.
+
 ## 2.0.0-rc.1 candidate
 
 Unreleased release-candidate work on top of `eb422f0`:

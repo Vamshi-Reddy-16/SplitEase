@@ -5,7 +5,14 @@ import mongoose, { Schema } from "mongoose";
 const scrypt = promisify(scryptCallback);
 export const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14;
 export type User = { id: string; email: string; displayName: string; createdAt: string };
-export type Session = { token: string; userId: string; csrfToken: string; expiresAt: number };
+export type Session = {
+  id?: string;
+  token: string;
+  userId: string;
+  csrfToken: string;
+  expiresAt: number;
+  createdAt?: string;
+};
 export type MembershipRole = "owner" | "administrator" | "member";
 export type Membership = { id: string; groupId: string; userId: string; role: MembershipRole; createdAt: string };
 export type Invitation = {
@@ -22,9 +29,14 @@ export interface AuthStore {
   createUser(email: string, displayName: string, passwordHash: string): Promise<User>;
   findUserByEmail(email: string): Promise<(User & { passwordHash: string }) | null>;
   findUserById(id: string): Promise<User | null>;
+  updateUserProfile(id: string, displayName: string): Promise<User | null>;
+  updatePassword(id: string, passwordHash: string): Promise<void>;
   createSession(userId: string, csrfToken: string, expiresAt: number): Promise<Session>;
   findSession(token: string): Promise<Session | null>;
   deleteSession(token: string): Promise<void>;
+  listSessions(userId: string): Promise<Array<Omit<Session, "token" | "csrfToken">>>;
+  deleteSessionById(id: string, userId: string): Promise<boolean>;
+  deleteOtherSessions(userId: string, currentToken: string): Promise<void>;
   addMembership(groupId: string, userId: string, role: MembershipRole): Promise<Membership>;
   listMembershipsForUser(userId: string): Promise<Membership[]>;
   listMembershipsForGroup(groupId: string): Promise<Membership[]>;
@@ -100,9 +112,20 @@ export class MemoryAuthStore implements AuthStore {
     const { passwordHash: _passwordHash, ...safe } = user;
     return safe;
   }
+  async updateUserProfile(id: string, displayName: string) {
+    const user = this.users.get(id);
+    if (!user) return null;
+    user.displayName = displayName;
+    const { passwordHash: _passwordHash, ...safe } = user;
+    return safe;
+  }
+  async updatePassword(id: string, passwordHash: string) {
+    const user = this.users.get(id);
+    if (user) user.passwordHash = passwordHash;
+  }
   async createSession(userId: string, csrfToken: string, expiresAt: number) {
     const token = newToken();
-    const session = { token, userId, csrfToken, expiresAt };
+    const session = { id: newToken(), token, userId, csrfToken, expiresAt, createdAt: new Date().toISOString() };
     this.sessions.set(hashInvitationToken(token), session);
     return session;
   }
@@ -117,6 +140,24 @@ export class MemoryAuthStore implements AuthStore {
   }
   async deleteSession(token: string) {
     this.sessions.delete(hashInvitationToken(token));
+  }
+  async listSessions(userId: string) {
+    return [...this.sessions.values()]
+      .filter((session) => session.userId === userId && session.expiresAt > Date.now())
+      .map(({ token: _token, csrfToken: _csrf, ...safe }) => safe);
+  }
+  async deleteSessionById(id: string, userId: string) {
+    for (const [key, session] of this.sessions) {
+      if (session.id === id && session.userId === userId) {
+        this.sessions.delete(key);
+        return true;
+      }
+    }
+    return false;
+  }
+  async deleteOtherSessions(userId: string, currentToken: string) {
+    for (const [key, session] of this.sessions)
+      if (session.userId === userId && session.token !== currentToken) this.sessions.delete(key);
   }
   async addMembership(groupId: string, userId: string, role: MembershipRole) {
     const membership = { id: newToken(), groupId, userId, role, createdAt: new Date().toISOString() };
@@ -203,6 +244,7 @@ const sessionModel: any =
         userId: { type: String, required: true, index: true },
         csrfToken: String,
         expiresAt: { type: Date, index: { expires: 0 } },
+        createdAt: { type: Date, default: Date.now },
       },
       { collection: "sessions" }
     )
@@ -253,6 +295,13 @@ export const mongoAuthStore: AuthStore = {
     const value = await userModel.findById(id).lean();
     return value ? safeUser(value) : null;
   },
+  updateUserProfile: async (id, displayName) => {
+    const value = await userModel.findByIdAndUpdate(id, { displayName }, { new: true }).lean();
+    return value ? safeUser(value) : null;
+  },
+  updatePassword: async (id, passwordHash) => {
+    await userModel.findByIdAndUpdate(id, { passwordHash });
+  },
   createSession: async (userId, csrfToken, expiresAt) => {
     const token = newToken();
     await sessionModel.create({
@@ -261,21 +310,47 @@ export const mongoAuthStore: AuthStore = {
       csrfToken,
       expiresAt: new Date(expiresAt),
     });
-    return { token, userId, csrfToken, expiresAt };
+    const value = await sessionModel.findOne({ tokenHash: hashInvitationToken(token) }).lean();
+    return {
+      id: value ? String(value._id) : undefined,
+      token,
+      userId,
+      csrfToken,
+      expiresAt,
+      createdAt: new Date().toISOString(),
+    };
   },
   findSession: async (token) => {
     const value = await sessionModel.findOne({ tokenHash: hashInvitationToken(token) }).lean();
     return value && new Date(value.expiresAt).getTime() > Date.now()
       ? {
+          id: String(value._id),
           token,
           userId: value.userId,
           csrfToken: value.csrfToken,
           expiresAt: new Date(value.expiresAt).getTime(),
+          createdAt: value.createdAt ? new Date(value.createdAt).toISOString() : undefined,
         }
       : null;
   },
   deleteSession: async (token) => {
     await sessionModel.deleteOne({ tokenHash: hashInvitationToken(token) });
+  },
+  listSessions: async (userId) =>
+    (
+      await sessionModel
+        .find({ userId, expiresAt: { $gt: new Date() } })
+        .sort({ createdAt: -1 })
+        .lean()
+    ).map((value: any) => ({
+      id: String(value._id),
+      userId: value.userId,
+      expiresAt: new Date(value.expiresAt).getTime(),
+      createdAt: value.createdAt ? new Date(value.createdAt).toISOString() : undefined,
+    })),
+  deleteSessionById: async (id, userId) => Boolean(await sessionModel.deleteOne({ _id: id, userId })),
+  deleteOtherSessions: async (userId, currentToken) => {
+    await sessionModel.deleteMany({ userId, tokenHash: { $ne: hashInvitationToken(currentToken) } });
   },
   addMembership: async (groupId, userId, role) => {
     const value = await membershipModel.create({ groupId, userId, role });
