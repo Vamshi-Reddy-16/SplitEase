@@ -64,7 +64,7 @@ jobs:
           curl -fsS -c /tmp/splitease.cookies -H 'content-type: application/json' -d '{"email":"runtime@example.test","displayName":"Runtime User","password":"RuntimePassword123!"}' http://127.0.0.1:8080/api/v1/auth/register > /tmp/register.json
           csrf=$(python -c 'import json; print(json.load(open("/tmp/register.json"))["data"]["csrfToken"])')
           curl -fsS -b /tmp/splitease.cookies -H 'content-type: application/json' -H "x-csrf-token: ${csrf}" -d '{"name":"Runtime Group","members":["Runtime User","Partner"]}' http://127.0.0.1:8080/api/v1/groups | grep -q 'Runtime Group'
-          curl -fsS http://127.0.0.1:8080/api/v1/ml/evaluation | grep -q 'synthetic_only'
+          curl -fsS -b /tmp/splitease.cookies http://127.0.0.1:8080/api/v1/ml/evaluation | grep -q 'synthetic_only'
       - name: Verify restart and service health
         run: |
           docker compose restart api
