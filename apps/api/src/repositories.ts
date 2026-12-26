@@ -2,9 +2,11 @@ import type {
   CreateExpenseInput,
   CreateGroupInput,
   CreatePreciseExpenseInput,
+  CreatePreciseSettlementInput,
   Expense,
   Group,
   PreciseExpense,
+  PreciseSettlement,
 } from "@splitease/contracts";
 import mongoose, { Schema } from "mongoose";
 
@@ -27,6 +29,19 @@ export interface Repositories {
       groupId?: string,
       requestHash?: string
     ): Promise<PreciseExpense>;
+  };
+  settlements: {
+    list(groupId: string): Promise<PreciseSettlement[]>;
+    findById(id: string): Promise<PreciseSettlement | null>;
+    findByIdempotencyKey(key: string, ownerId?: string, groupId?: string): Promise<PreciseSettlement | null>;
+    create(
+      input: CreatePreciseSettlementInput,
+      groupId: string,
+      ownerId?: string,
+      requestHash?: string
+    ): Promise<PreciseSettlement>;
+    confirm(id: string): Promise<PreciseSettlement | null>;
+    reverse(id: string): Promise<PreciseSettlement | null>;
   };
 }
 
@@ -53,6 +68,7 @@ export class MemoryRepositories implements Repositories {
     this.groupsData = [];
     this.expensesData = [];
     this.preciseExpensesData = [];
+    this.settlementsData = [];
   }
   groups = {
     list: async (ownerId?: string) => this.groupsData.filter((group) => !ownerId || group.ownerId === ownerId),
@@ -115,6 +131,43 @@ export class MemoryRepositories implements Repositories {
       return expense;
     },
   };
+  private settlementsData: PreciseSettlement[] = [];
+  private settlementIdempotency = new Map<string, PreciseSettlement>();
+  settlements = {
+    list: async (groupId: string) => this.settlementsData.filter((settlement) => settlement.groupId === groupId),
+    findById: async (id: string) => this.settlementsData.find((settlement) => settlement.id === id) ?? null,
+    findByIdempotencyKey: async (key: string, ownerId?: string, groupId?: string) =>
+      this.settlementIdempotency.get(`${ownerId || "legacy"}:${groupId || "legacy"}:${key}`) ?? null,
+    create: async (input: CreatePreciseSettlementInput, groupId: string, ownerId?: string, requestHash?: string) => {
+      const settlement: PreciseSettlement = {
+        id: crypto.randomUUID(),
+        groupId,
+        ...input,
+        status: "pending",
+        createdAt: now(),
+      };
+      (settlement as any).ownerId = ownerId;
+      (settlement as any).requestHash = requestHash;
+      this.settlementsData.push(settlement);
+      if (input.idempotencyKey)
+        this.settlementIdempotency.set(`${ownerId || "legacy"}:${groupId}:${input.idempotencyKey}`, settlement);
+      return settlement;
+    },
+    confirm: async (id: string) => {
+      const settlement = this.settlementsData.find((item) => item.id === id);
+      if (!settlement || settlement.status === "reversed") return settlement ?? null;
+      settlement.status = "confirmed";
+      settlement.confirmedAt = now();
+      return settlement;
+    },
+    reverse: async (id: string) => {
+      const settlement = this.settlementsData.find((item) => item.id === id);
+      if (!settlement || settlement.status === "reversed") return settlement ?? null;
+      settlement.status = "reversed";
+      settlement.reversedAt = now();
+      return settlement;
+    },
+  };
 }
 
 const groupModel =
@@ -161,6 +214,29 @@ const preciseExpenseModel =
       { timestamps: true, collection: "precise_expenses" }
     )
   );
+const settlementModel: any =
+  mongoose.models.PreciseSettlementV1 ||
+  mongoose.model<any>(
+    "PreciseSettlementV1",
+    new Schema(
+      {
+        ownerId: String,
+        groupId: { type: String, required: true, index: true },
+        groupName: String,
+        currency: String,
+        from: String,
+        to: String,
+        amountMinor: String,
+        status: String,
+        idempotencyKey: String,
+        requestHash: String,
+        confirmedAt: Date,
+        reversedAt: Date,
+      },
+      { timestamps: true, collection: "settlements" }
+    )
+  );
+settlementModel.schema.index({ ownerId: 1, groupId: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
 preciseExpenseModel.schema.index({ ownerId: 1, groupId: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
 const map = (value: any) => ({
   id: String(value._id),
@@ -199,5 +275,26 @@ export const mongoRepositories: Repositories = {
     },
     create: async (input, allocations, ownerId, groupId, requestHash) =>
       map(await preciseExpenseModel.create({ ...input, ownerId, groupId, requestHash, allocations })),
+  },
+  settlements: {
+    list: async (groupId) => (await settlementModel.find({ groupId }).sort({ createdAt: 1 })).map(map),
+    findById: async (id) => {
+      const value = await settlementModel.findById(id);
+      return value ? map(value) : null;
+    },
+    findByIdempotencyKey: async (key, ownerId, groupId) => {
+      const value = await settlementModel.findOne({
+        idempotencyKey: key,
+        ...(ownerId ? { ownerId } : {}),
+        ...(groupId ? { groupId } : {}),
+      });
+      return value ? map(value) : null;
+    },
+    create: async (input, groupId, ownerId, requestHash) =>
+      map(await settlementModel.create({ ...input, groupId, ownerId, requestHash })),
+    confirm: async (id) =>
+      map(await settlementModel.findByIdAndUpdate(id, { status: "confirmed", confirmedAt: new Date() }, { new: true })),
+    reverse: async (id) =>
+      map(await settlementModel.findByIdAndUpdate(id, { status: "reversed", reversedAt: new Date() }, { new: true })),
   },
 };

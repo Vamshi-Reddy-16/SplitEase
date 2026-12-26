@@ -112,3 +112,36 @@ test("precise expense API persists paise allocations for every supported strateg
   assert.equal(replay.status, 200);
   server.close();
 });
+
+test("settlements are bookkeeping records with confirmation and reversal", async () => {
+  const server = createApiApp(new MemoryRepositories(), [], { authRequired: false }).listen(0);
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const json = (value: unknown) => ({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(value),
+  });
+  assert.equal((await fetch(`${base}/api/v1/groups`, json({ name: "Settle", members: ["A", "B"] }))).status, 201);
+  const created = await fetch(
+    `${base}/api/v1/settlements`,
+    json({
+      groupName: "Settle",
+      currency: "INR",
+      from: "B",
+      to: "A",
+      amountMinor: "1250",
+      idempotencyKey: "settlement-1",
+    })
+  );
+  assert.equal(created.status, 201);
+  const settlement = (await created.json()) as any;
+  assert.equal(settlement.data.status, "pending");
+  const confirmed = await fetch(`${base}/api/v1/settlements/${settlement.data.id}/confirm`, { method: "POST" });
+  assert.equal((await confirmed.json()).data.status, "confirmed");
+  const reversed = await fetch(`${base}/api/v1/settlements/${settlement.data.id}/reverse`, { method: "POST" });
+  assert.equal((await reversed.json()).data.status, "reversed");
+  server.close();
+});

@@ -1,7 +1,12 @@
 import cors from "cors";
 import express, { type RequestHandler } from "express";
 import { createHash } from "node:crypto";
-import { createExpenseSchema, createGroupSchema, createPreciseExpenseSchema } from "@splitease/contracts";
+import {
+  createExpenseSchema,
+  createGroupSchema,
+  createPreciseExpenseSchema,
+  createPreciseSettlementSchema,
+} from "@splitease/contracts";
 import {
   allocationTotal,
   calculateBalances,
@@ -430,6 +435,75 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       const expense = await repositories.preciseExpenses.reverse(String(req.params.id));
       if (!expense) return res.status(404).json(fail("EXPENSE_NOT_FOUND", "Expense not found."));
       return res.json(ok(expense));
+    })
+  );
+  router.get(
+    "/groups/:name/settlements",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      return res.json(ok(await repositories.settlements.list(group.id)));
+    })
+  );
+  router.post(
+    "/settlements",
+    asyncRoute(async (req, res) => {
+      const parsed = createPreciseSettlementSchema.safeParse(req.body);
+      if (!parsed.success)
+        return res
+          .status(400)
+          .json(fail("INVALID_SETTLEMENT", parsed.error.issues[0]?.message || "Invalid settlement."));
+      const input = parsed.data;
+      const group = await accessibleGroup(req, input.groupName);
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      if (input.from === input.to || !group.members.includes(input.from) || !group.members.includes(input.to))
+        return res
+          .status(400)
+          .json(fail("INVALID_SETTLEMENT_PARTIES", "Settlement parties must be distinct group members."));
+      const ownerId = authenticatedUserId(req);
+      const requestHash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+      if (input.idempotencyKey) {
+        const existing = await repositories.settlements.findByIdempotencyKey(input.idempotencyKey, ownerId, group.id);
+        if (existing) {
+          if ((existing as any).requestHash !== requestHash)
+            return res
+              .status(409)
+              .json(fail("IDEMPOTENCY_CONFLICT", "The idempotency key was already used for a different settlement."));
+          return res.json(ok(existing));
+        }
+      }
+      const settlement = await repositories.settlements.create(input, group.id, ownerId, requestHash);
+      return res.status(201).json(ok(settlement));
+    })
+  );
+  router.post(
+    "/settlements/:id/confirm",
+    asyncRoute(async (req, res) => {
+      const existing = await repositories.settlements.findById(String(req.params.id));
+      if (
+        !existing ||
+        (authRequired &&
+          (!authStore || !(await authStore.findMembership(existing.groupId, authenticatedUserId(req) || ""))))
+      )
+        return res.status(404).json(fail("SETTLEMENT_NOT_FOUND", "Settlement not found."));
+      const settlement = await repositories.settlements.confirm(String(req.params.id));
+      if (!settlement) return res.status(404).json(fail("SETTLEMENT_NOT_FOUND", "Settlement not found."));
+      return res.json(ok(settlement));
+    })
+  );
+  router.post(
+    "/settlements/:id/reverse",
+    asyncRoute(async (req, res) => {
+      const existing = await repositories.settlements.findById(String(req.params.id));
+      if (
+        !existing ||
+        (authRequired &&
+          (!authStore || !(await authStore.findMembership(existing.groupId, authenticatedUserId(req) || ""))))
+      )
+        return res.status(404).json(fail("SETTLEMENT_NOT_FOUND", "Settlement not found."));
+      const settlement = await repositories.settlements.reverse(String(req.params.id));
+      if (!settlement) return res.status(404).json(fail("SETTLEMENT_NOT_FOUND", "Settlement not found."));
+      return res.json(ok(settlement));
     })
   );
   router.get(

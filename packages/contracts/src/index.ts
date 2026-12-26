@@ -66,6 +66,26 @@ export const createPreciseExpenseSchema = z.object({
 });
 export const balanceSchema = z.object({ paid: z.number(), share: z.number(), net: z.number() });
 export const settlementSchema = z.object({ from: z.string(), to: z.string(), amount: z.number() });
+export const preciseSettlementSchema = z.object({
+  id: z.string(),
+  groupId: z.string(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  from: memberSchema,
+  to: memberSchema,
+  amountMinor: minorUnitsSchema,
+  status: z.enum(["pending", "confirmed", "reversed"]),
+  createdAt: z.string(),
+  confirmedAt: z.string().nullable().optional(),
+  reversedAt: z.string().nullable().optional(),
+});
+export const createPreciseSettlementSchema = z.object({
+  groupName: z.string().trim().min(1).max(120),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  from: memberSchema,
+  to: memberSchema,
+  amountMinor: minorUnitsSchema,
+  idempotencyKey: z.string().trim().min(8).max(200).optional(),
+});
 export const groupSummarySchema = z.object({
   group: groupSchema,
   expenses: z.array(expenseSchema),
@@ -85,6 +105,8 @@ export type PreciseExpense = z.infer<typeof preciseExpenseSchema>;
 export type CreatePreciseExpenseInput = z.infer<typeof createPreciseExpenseSchema>;
 export type Balance = z.infer<typeof balanceSchema>;
 export type Settlement = z.infer<typeof settlementSchema>;
+export type PreciseSettlement = z.infer<typeof preciseSettlementSchema>;
+export type CreatePreciseSettlementInput = z.infer<typeof createPreciseSettlementSchema>;
 export type GroupSummary = z.infer<typeof groupSummarySchema>;
 export type ApiError = z.infer<typeof apiErrorSchema>;
 export type ApiSuccess<T> = { success: true; data: T };
