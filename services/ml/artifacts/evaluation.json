@@ -1,0 +1,69 @@
+{
+  "evaluation_date": "2026-12-26",
+  "seed": 20261226,
+  "dataset_fingerprint": "f8590ca41d678923a73791eaed1b2e8f5d80071f150f25efa66a51cdbc471423",
+  "synthetic_only": true,
+  "classification": {
+    "dataset": "synthetic-v1",
+    "test_count": 60,
+    "majority": {
+      "accuracy": 0.25,
+      "macro_f1": 0.1
+    },
+    "keyword_baseline": {
+      "accuracy": 1.0,
+      "macro_f1": 1.0,
+      "confusion_matrix": {
+        "food": {
+          "food": 15,
+          "transport": 0,
+          "lodging": 0,
+          "utilities": 0
+        },
+        "transport": {
+          "food": 0,
+          "transport": 15,
+          "lodging": 0,
+          "utilities": 0
+        },
+        "lodging": {
+          "food": 0,
+          "transport": 0,
+          "lodging": 15,
+          "utilities": 0
+        },
+        "utilities": {
+          "food": 0,
+          "transport": 0,
+          "lodging": 0,
+          "utilities": 15
+        }
+      }
+    }
+  },
+  "forecasting": {
+    "train_count": 200,
+    "test_count": 40,
+    "naive": {
+      "mae_minor": 826.45,
+      "rmse_minor": 1246.6766421169525
+    },
+    "moving_average_7": {
+      "mae_minor": 1071.3428571428574,
+      "rmse_minor": 1174.1001613046096
+    },
+    "exponential_smoothing": {
+      "mae_minor": 1072.8694717054682,
+      "rmse_minor": 1174.6347312579342
+    },
+    "uncertainty": {
+      "method": "residual standard deviation",
+      "value_minor": 1190.4721134806136
+    }
+  },
+  "anomaly_detection": {
+    "statistical_flags": [],
+    "duplicate_candidates": [],
+    "method": "interpretable z-score and exact-key duplicate candidates"
+  }
+}

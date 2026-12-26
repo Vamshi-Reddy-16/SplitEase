@@ -1,6 +1,8 @@
 import cors from "cors";
 import express, { type RequestHandler } from "express";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import {
   createExpenseSchema,
   createGroupSchema,
@@ -17,6 +19,7 @@ import {
   splitWeighted,
 } from "@splitease/domain";
 import type { Repositories } from "./repositories.js";
+import { answerAuthorizedQuestion, parseExpenseDraft } from "./assistant.js";
 import {
   hashInvitationToken,
   hashPassword,
@@ -217,6 +220,33 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         if (error.code === "GROUP_EXISTS") return res.status(409).json(fail(error.code, error.message));
         throw error;
       }
+    })
+  );
+  router.get(
+    "/ml/evaluation",
+    asyncRoute(async (_req, res) => {
+      try {
+        const content = await readFile(path.resolve(process.cwd(), "services/ml/artifacts/evaluation.json"), "utf8");
+        return res.json(ok(JSON.parse(content)));
+      } catch {
+        return res
+          .status(503)
+          .json(fail("ML_EVALUATION_UNAVAILABLE", "No generated ML evaluation artifact is available."));
+      }
+    })
+  );
+  router.post(
+    "/assistant/query",
+    asyncRoute(async (req, res) => {
+      const message = String(req.body?.message || "").trim();
+      const groupName = String(req.body?.groupName || "");
+      if (!message || !groupName)
+        return res.status(400).json(fail("INVALID_ASSISTANT_REQUEST", "A message and group are required."));
+      const group = await accessibleGroup(req, groupName);
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      if (req.body?.action === "draft")
+        return res.json(ok({ draft: parseExpenseDraft(message, group), mode: "fixture" }));
+      return res.json(ok(answerAuthorizedQuestion(message, group, await repositories.expenses.list(group.name))));
     })
   );
   router.get(

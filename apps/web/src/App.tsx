@@ -66,6 +66,14 @@ function Shell({ children }: { children: React.ReactNode }) {
             <BarChart3 size={18} />
             Balances
           </NavLink>
+          <NavLink to="/analytics" onClick={() => setOpen(false)}>
+            <BarChart3 size={18} />
+            Analytics
+          </NavLink>
+          <NavLink to="/assistant" onClick={() => setOpen(false)}>
+            <CircleDollarSign size={18} />
+            Assistant
+          </NavLink>
         </nav>
         <div className="sidebar-foot">
           <span className="status-dot" /> Demo-safe workspace
@@ -705,6 +713,115 @@ function SimpleBalances() {
     </>
   );
 }
+function Analytics() {
+  const query = useQuery({ queryKey: ["ml-evaluation"], queryFn: api.mlEvaluation });
+  if (query.isLoading) return <Loading />;
+  if (query.isError) return <ErrorState message={query.error.message} retry={() => query.refetch()} />;
+  const data = query.data!;
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">OFFLINE EVALUATION</span>
+          <h2>Spending intelligence.</h2>
+          <p>Synthetic benchmark results only; these are not personal financial predictions.</p>
+        </div>
+      </div>
+      <div className="metrics">
+        <Metric
+          label="Dataset"
+          value={data.dataset_fingerprint.slice(0, 8)}
+          hint="Fingerprint of generated synthetic data"
+        />
+        <Metric
+          label="Classifier F1"
+          value={data.classification.keyword_baseline.macro_f1.toFixed(2)}
+          hint="Keyword baseline macro F1"
+        />
+        <Metric
+          label="Forecast MAE"
+          value={`${Math.round(data.forecasting.naive.mae_minor)} paise`}
+          hint="Naive chronological baseline"
+        />
+        <Metric
+          label="Anomalies"
+          value={String(data.anomaly_detection.statistical_flags.length)}
+          hint="Flagged for manual review"
+        />
+      </div>
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <span className="eyebrow">LIMITATIONS</span>
+            <h3>How to read this</h3>
+          </div>
+        </div>
+        <p>
+          Models are reproducible offline baselines trained and evaluated on synthetic examples. They are not trained on
+          SplitEase users, and no automated financial action is attached to a prediction.
+        </p>
+      </section>
+    </>
+  );
+}
+function Assistant() {
+  const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const [message, setMessage] = useState("");
+  const [groupName, setGroupName] = useState("");
+  const [result, setResult] = useState<any>(null);
+  const mutation = useMutation({ mutationFn: () => api.assistant(groupName || groups.data?.[0]?.name || "", message) });
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">FIXTURE ASSISTANT</span>
+          <h2>Ask about shared spending.</h2>
+          <p>
+            Read-only answers and drafts are grounded in authorized records. Mutations always require a separate
+            confirmation step.
+          </p>
+        </div>
+      </div>
+      <section className="panel">
+        <label>
+          Group
+          <select
+            value={groupName || groups.data?.[0]?.name || ""}
+            onChange={(event) => setGroupName(event.target.value)}
+          >
+            {groups.data?.map((group) => (
+              <option key={group.id}>{group.name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Question or draft request
+          <textarea
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            placeholder="How much have we spent? or Asha paid 1,200 rupees for Ben"
+            rows={4}
+          />
+        </label>
+        <button
+          className="primary-button"
+          disabled={mutation.isPending || !message.trim()}
+          onClick={() => mutation.mutate(undefined, { onSuccess: setResult })}
+        >
+          {mutation.isPending ? "Thinking…" : "Ask assistant"}
+        </button>
+        {mutation.isError && <em>{mutation.error.message}</em>}
+        {result && (
+          <div className="split-preview">
+            <strong>{result.answer || result.draft?.status}</strong>
+            <br />
+            {result.draft?.questions?.join(" ") || "Fixture mode · backend-authorized response"}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
 export default function App() {
   return (
     <AuthGate>
@@ -715,6 +832,8 @@ export default function App() {
           <Route path="/groups/:name" element={<GroupDetails />} />
           <Route path="/expenses" element={<Expenses />} />
           <Route path="/balances" element={<SimpleBalances />} />
+          <Route path="/analytics" element={<Analytics />} />
+          <Route path="/assistant" element={<Assistant />} />
         </Routes>
       </Shell>
     </AuthGate>
