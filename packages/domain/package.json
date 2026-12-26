@@ -11,6 +11,6 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@splitease/contracts": "2.0.0-rc.1"
+    "@splitease/contracts": "2.0.0-rc.2"
   }
 }
