@@ -38,3 +38,12 @@ jobs:
         working-directory: services/ai
       - run: python services/ml/evaluate.py > /tmp/splitease-ml-evaluation.json
       - run: python -c "import json; d=json.load(open('services/ml/artifacts/evaluation.json')); assert d['synthetic_only'] and d['classification']['test_count'] == 60"
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config
+      - run: docker build --file Dockerfile.api --tag splitease-api:ci .
+      - run: docker build --file Dockerfile.web --tag splitease-web:ci .
+      - run: docker build --file services/ai/Dockerfile --tag splitease-ai:ci services/ai

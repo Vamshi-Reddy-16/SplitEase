@@ -1,0 +1,10 @@
+.git
+node_modules
+dist
+apps/*/dist
+test-results
+playwright-report
+.env
+.env.*
+!.env.example
+services/ai/data
