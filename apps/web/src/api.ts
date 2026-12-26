@@ -8,9 +8,16 @@ import type {
   PreciseExpense,
 } from "@splitease/contracts";
 type Envelope<T> = { success: true; data: T };
+let csrfToken = "";
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const method = options?.method || "GET";
   const response = await fetch(`/api/v1${path}`, {
-    headers: { "content-type": "application/json", ...options?.headers },
+    credentials: "same-origin",
+    headers: {
+      "content-type": "application/json",
+      ...(csrfToken && !["GET", "HEAD"].includes(method) ? { "x-csrf-token": csrfToken } : {}),
+      ...options?.headers,
+    },
     ...options,
   });
   const body = await response.json();
@@ -18,6 +25,38 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return (body as Envelope<T>).data;
 }
 export const api = {
+  auth: {
+    me: async () => {
+      const data = await request<{ user: { id: string; email: string; displayName: string }; csrfToken: string }>(
+        "/auth/me"
+      );
+      csrfToken = data.csrfToken;
+      return data.user;
+    },
+    login: async (email: string, password: string) => {
+      const data = await request<{ user: { id: string; email: string; displayName: string }; csrfToken: string }>(
+        "/auth/login",
+        {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        }
+      );
+      csrfToken = data.csrfToken;
+      return data.user;
+    },
+    register: async (email: string, displayName: string, password: string) => {
+      const data = await request<{ user: { id: string; email: string; displayName: string }; csrfToken: string }>(
+        "/auth/register",
+        {
+          method: "POST",
+          body: JSON.stringify({ email, displayName, password }),
+        }
+      );
+      csrfToken = data.csrfToken;
+      return data.user;
+    },
+    logout: () => request<{ loggedOut: boolean }>("/auth/logout", { method: "POST" }),
+  },
   groups: () => request<Group[]>("/groups"),
   createGroup: (input: CreateGroupInput) => request<Group>("/groups", { method: "POST", body: JSON.stringify(input) }),
   expenses: (groupName?: string) =>

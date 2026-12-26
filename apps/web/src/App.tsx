@@ -31,6 +31,10 @@ const money = (value: number) =>
 function Shell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [dark, setDark] = useState(localStorage.getItem("splitease-theme") === "dark");
+  const logout = useMutation({
+    mutationFn: api.auth.logout,
+    onSuccess: () => window.location.reload(),
+  });
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("splitease-theme", dark ? "dark" : "light");
@@ -65,6 +69,11 @@ function Shell({ children }: { children: React.ReactNode }) {
         </nav>
         <div className="sidebar-foot">
           <span className="status-dot" /> Demo-safe workspace
+          {import.meta.env.VITE_AUTH_REQUIRED !== "0" && (
+            <button className="text-link" onClick={() => logout.mutate()} disabled={logout.isPending}>
+              {logout.isPending ? "Signing out…" : "Sign out"}
+            </button>
+          )}
         </div>
       </aside>
       {open && <button className="scrim" aria-label="Close navigation" onClick={() => setOpen(false)} />}
@@ -109,6 +118,77 @@ function Loading() {
       <div />
       <div />
     </div>
+  );
+}
+function AuthGate({ children }: { children: React.ReactNode }) {
+  const required = import.meta.env.VITE_AUTH_REQUIRED !== "0";
+  const query = useQuery({ queryKey: ["auth", "me"], queryFn: api.auth.me, enabled: required, retry: false });
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: () =>
+      mode === "login" ? api.auth.login(email, password) : api.auth.register(email, displayName, password),
+    onSuccess: (user) => client.setQueryData(["auth", "me"], user),
+  });
+  if (!required) return <>{children}</>;
+  if (query.isLoading) return <Loading />;
+  if (query.data) return <>{children}</>;
+  return (
+    <main className="main auth-page">
+      <section className="panel auth-panel">
+        <span className="eyebrow">SPLITEASE / PRIVATE WORKSPACE</span>
+        <h2>{mode === "login" ? "Welcome back." : "Create your workspace."}</h2>
+        <p>Use a secure account to keep shared financial records private.</p>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            mutation.mutate();
+          }}
+        >
+          {mode === "register" && (
+            <label>
+              Display name
+              <input
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                required
+                minLength={2}
+              />
+            </label>
+          )}
+          <label>
+            Email
+            <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          </label>
+          <label>
+            Password
+            <input
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              required
+              minLength={12}
+            />
+          </label>
+          <button className="primary-button" disabled={mutation.isPending}>
+            {mutation.isPending ? "Working…" : mode === "login" ? "Sign in" : "Register"}
+          </button>
+          {mutation.isError && <em>{mutation.error.message}</em>}
+        </form>
+        <button
+          className="text-link"
+          onClick={() => {
+            setMode(mode === "login" ? "register" : "login");
+            mutation.reset();
+          }}
+        >
+          {mode === "login" ? "Need an account? Register" : "Already registered? Sign in"}
+        </button>
+      </section>
+    </main>
   );
 }
 function Metric({ label, value, hint }: { label: string; value: string; hint: string }) {
@@ -627,14 +707,16 @@ function SimpleBalances() {
 }
 export default function App() {
   return (
-    <Shell>
-      <Routes>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/groups" element={<Groups />} />
-        <Route path="/groups/:name" element={<GroupDetails />} />
-        <Route path="/expenses" element={<Expenses />} />
-        <Route path="/balances" element={<SimpleBalances />} />
-      </Routes>
-    </Shell>
+    <AuthGate>
+      <Shell>
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/groups" element={<Groups />} />
+          <Route path="/groups/:name" element={<GroupDetails />} />
+          <Route path="/expenses" element={<Expenses />} />
+          <Route path="/balances" element={<SimpleBalances />} />
+        </Routes>
+      </Shell>
+    </AuthGate>
   );
 }
