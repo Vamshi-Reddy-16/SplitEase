@@ -537,6 +537,10 @@ export const mongoRepositories: Repositories = {
     createAtomic: async (input, groupId, ownerId, requestHash) => {
       const connection = mongoose.connection;
       return connection.transaction(async (session) => {
+        const lock = await groupModel
+          .findByIdAndUpdate(groupId, { $inc: { financialVersion: 1 } }, { new: true, session })
+          .lean();
+        if (!lock) throw Object.assign(new Error("Group not found."), { code: "GROUP_NOT_FOUND" });
         const existing = input.idempotencyKey
           ? await settlementModel.findOne({ idempotencyKey: input.idempotencyKey, ownerId, groupId }).session(session)
           : null;
