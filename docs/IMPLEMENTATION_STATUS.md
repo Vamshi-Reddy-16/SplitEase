@@ -49,7 +49,7 @@ Phase 0 and Phase 1 remain verified in Git history. Atlas DNS previously failed 
 - Python service syntax: passed with local `py_compile`; FastAPI/Pydantic runtime verification is delegated to the new CI `ai-ml` job because those packages are not installed in the local environment.
 - Auth implementation: local memory store verified; MongoDB adapter implemented but not live-verified.
 - Live Atlas: not accessed; previous DNS failure remains unresolved.
-- Release closure run: Node 11 API tests, 11 root/domain tests, Python receipt 2 tests, Python ML 1 regression test, lint, formatting, typecheck, production build, and high-severity npm audit passed locally. The latest remote CI run remains the prior Compose/Playwright run until this commit is pushed.
+- Release closure run: Node 11 API tests, 11 root/domain tests, Python receipt 2 tests, Python ML 1 regression test, lint, formatting, typecheck, production build, and high-severity npm audit passed locally. GitHub Actions run 51905406297 passed for commit `4a6eabc75bc54d3fa67b07c9467acb7bdaf909a6`, including the 9-test browser matrix and Compose runtime.
 
 ## Security considerations
 
