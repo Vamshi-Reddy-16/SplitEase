@@ -1019,7 +1019,16 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
           return res.json(ok(existing));
         }
       }
-      const settlement = await repositories.settlements.create(input, group.id, ownerId, requestHash);
+      let settlement;
+      try {
+        settlement = repositories.settlements.createAtomic
+          ? await repositories.settlements.createAtomic(input, group.id, ownerId, requestHash)
+          : await repositories.settlements.create(input, group.id, ownerId, requestHash);
+      } catch (error: any) {
+        if (error.code === "OVER_SETTLEMENT" || error.code === "IDEMPOTENCY_CONFLICT")
+          return res.status(409).json(fail(error.code, error.message));
+        throw error;
+      }
       await recordActivity(
         req,
         group.id,

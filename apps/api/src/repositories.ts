@@ -47,6 +47,12 @@ export interface Repositories {
       ownerId?: string,
       requestHash?: string
     ): Promise<PreciseSettlement>;
+    createAtomic?(
+      input: CreatePreciseSettlementInput,
+      groupId: string,
+      ownerId?: string,
+      requestHash?: string
+    ): Promise<PreciseSettlement>;
     confirm(id: string): Promise<PreciseSettlement | null>;
     reverse(id: string): Promise<PreciseSettlement | null>;
   };
@@ -193,6 +199,39 @@ export class MemoryRepositories implements Repositories {
       if (input.idempotencyKey)
         this.settlementIdempotency.set(`${ownerId || "legacy"}:${groupId}:${input.idempotencyKey}`, settlement);
       return settlement;
+    },
+    createAtomic: async (
+      input: CreatePreciseSettlementInput,
+      groupId: string,
+      ownerId?: string,
+      requestHash?: string
+    ) => {
+      const existing = await this.settlements.findByIdempotencyKey(input.idempotencyKey || "", ownerId, groupId);
+      if (existing) {
+        if ((existing as any).requestHash !== requestHash)
+          throw Object.assign(new Error("The idempotency key was already used for a different settlement."), {
+            code: "IDEMPOTENCY_CONFLICT",
+          });
+        return existing;
+      }
+      const expenses = (await this.preciseExpenses.list()).filter(
+        (expense) => expense.groupId === groupId && expense.currency === input.currency && !expense.reversedAt
+      );
+      const net = new Map<string, bigint>();
+      for (const expense of expenses) {
+        net.set(expense.payer, (net.get(expense.payer) || 0n) + BigInt(expense.amountMinor));
+        for (const allocation of expense.allocations)
+          net.set(allocation.member, (net.get(allocation.member) || 0n) - BigInt(allocation.amountMinor));
+      }
+      const priorOutgoing = (await this.settlements.list(groupId))
+        .filter((item) => item.currency === input.currency && item.status !== "reversed" && item.from === input.from)
+        .reduce((sum, item) => sum + BigInt(item.amountMinor), 0n);
+      const outstanding = -(net.get(input.from) || 0n) - priorOutgoing;
+      if (expenses.length && (outstanding <= 0n || BigInt(input.amountMinor) > outstanding))
+        throw Object.assign(new Error("Settlement exceeds the member's outstanding balance."), {
+          code: "OVER_SETTLEMENT",
+        });
+      return this.settlements.create(input, groupId, ownerId, requestHash);
     },
     confirm: async (id: string) => {
       const settlement = this.settlementsData.find((item) => item.id === id);
@@ -495,6 +534,56 @@ export const mongoRepositories: Repositories = {
     },
     create: async (input, groupId, ownerId, requestHash) =>
       map(await settlementModel.create({ ...input, groupId, ownerId, requestHash })),
+    createAtomic: async (input, groupId, ownerId, requestHash) => {
+      const connection = mongoose.connection;
+      return connection.transaction(async (session) => {
+        const existing = input.idempotencyKey
+          ? await settlementModel.findOne({ idempotencyKey: input.idempotencyKey, ownerId, groupId }).session(session)
+          : null;
+        if (existing) {
+          if (existing.requestHash !== requestHash)
+            throw Object.assign(new Error("The idempotency key was already used for a different settlement."), {
+              code: "IDEMPOTENCY_CONFLICT",
+            });
+          return map(existing);
+        }
+        const expenses = await (preciseExpenseModel as any)
+          .find({ groupId, currency: input.currency, reversedAt: { $exists: false } })
+          .session(session)
+          .lean();
+        const net = new Map<string, bigint>();
+        for (const expense of expenses) {
+          net.set(expense.payer, (net.get(expense.payer) || 0n) + BigInt(expense.amountMinor));
+          for (const allocation of expense.allocations || [])
+            net.set(allocation.member, (net.get(allocation.member) || 0n) - BigInt(allocation.amountMinor));
+        }
+        const active = await settlementModel
+          .find({ groupId, currency: input.currency, from: input.from, status: { $ne: "reversed" } })
+          .session(session)
+          .lean();
+        const priorOutgoing = active.reduce((sum: bigint, item: any) => sum + BigInt(item.amountMinor), 0n);
+        const outstanding = -(net.get(input.from) || 0n) - priorOutgoing;
+        if (expenses.length && (outstanding <= 0n || BigInt(input.amountMinor) > outstanding))
+          throw Object.assign(new Error("Settlement exceeds the member's outstanding balance."), {
+            code: "OVER_SETTLEMENT",
+          });
+        try {
+          const created = await settlementModel.create([{ ...input, groupId, ownerId, requestHash }], { session });
+          return map(created[0]);
+        } catch (error: any) {
+          if (error?.code !== 11000 || !input.idempotencyKey) throw error;
+          const replay = await settlementModel
+            .findOne({ idempotencyKey: input.idempotencyKey, ownerId, groupId })
+            .session(session);
+          if (!replay) throw error;
+          if (replay.requestHash !== requestHash)
+            throw Object.assign(new Error("The idempotency key was already used for a different settlement."), {
+              code: "IDEMPOTENCY_CONFLICT",
+            });
+          return map(replay);
+        }
+      });
+    },
     confirm: async (id) =>
       map(await settlementModel.findByIdAndUpdate(id, { status: "confirmed", confirmedAt: new Date() }, { new: true })),
     reverse: async (id) =>

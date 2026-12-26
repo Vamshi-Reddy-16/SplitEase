@@ -73,3 +73,26 @@ jobs:
       - name: Tear down isolated stack
         if: always()
         run: docker compose down -v
+
+  mongo-concurrency:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Start isolated MongoDB replica set
+        run: |
+          docker run -d --name splitease-mongo-concurrency --network host mongo:8 mongod --replSet rs0 --bind_ip_all --port 27018
+          for attempt in $(seq 1 30); do mongosh --host 127.0.0.1:27018 --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep 1 && break || sleep 2; done
+          mongosh --host 127.0.0.1:27018 --quiet --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27018'}]})"
+          for attempt in $(seq 1 30); do mongosh --host 127.0.0.1:27018 --quiet --eval 'rs.status().myState' | grep 1 && break || sleep 2; done
+      - name: Run transaction and concurrency tests
+        env:
+          MONGODB_TEST_URI: mongodb://127.0.0.1:27018/splitease_concurrency?replicaSet=rs0
+        run: npm exec --workspace apps/api -- tsx --test test/mongo-concurrency.test.ts
+      - name: Tear down isolated MongoDB
+        if: always()
+        run: docker rm -f splitease-mongo-concurrency || true
