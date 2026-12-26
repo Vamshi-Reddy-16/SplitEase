@@ -125,6 +125,9 @@ export const receiptRecordSchema = z.object({
   receiptId: z.string(),
   status: z.enum(["processing", "ready", "failed"]),
   provider: z.string(),
+  extraction: z.record(z.string(), z.unknown()).optional(),
+  approvalHistory: z.array(z.record(z.string(), z.unknown())).optional(),
+  approvedAt: z.string().optional(),
   createdAt: z.string(),
   error: z.string().optional(),
 });

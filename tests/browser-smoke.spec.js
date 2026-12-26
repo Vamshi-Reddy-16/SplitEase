@@ -75,6 +75,7 @@ async function registerIsolatedUser(page, projectName) {
 }
 
 test("SplitEase dashboard core workflow", async ({ page }, testInfo) => {
+  await page.context().clearCookies();
   await page.request.post("/api/v1/test/reset");
   await page.goto("/");
   await registerIsolatedUser(page, testInfo.project.name);

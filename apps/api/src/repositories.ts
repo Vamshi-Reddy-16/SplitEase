@@ -70,6 +70,7 @@ export interface Repositories {
     create(record: Omit<ReceiptRecord, "id" | "createdAt">): Promise<ReceiptRecord>;
     findById(id: string, groupId: string, ownerId: string): Promise<ReceiptRecord | null>;
     findByHash(contentHash: string, groupId: string, ownerId: string): Promise<ReceiptRecord | null>;
+    update(id: string, groupId: string, ownerId: string, patch: Partial<ReceiptRecord>): Promise<ReceiptRecord | null>;
     remove(id: string, groupId: string, ownerId: string): Promise<ReceiptRecord | null>;
   };
 }
@@ -280,6 +281,14 @@ export class MemoryRepositories implements Repositories {
       this.receiptsData.find(
         (record) => record.contentHash === contentHash && record.groupId === groupId && record.ownerId === ownerId
       ) ?? null,
+    update: async (id: string, groupId: string, ownerId: string, patch: Partial<ReceiptRecord>) => {
+      const value = this.receiptsData.find(
+        (record) => record.id === id && record.groupId === groupId && record.ownerId === ownerId
+      );
+      if (!value) return null;
+      Object.assign(value, patch);
+      return value;
+    },
     remove: async (id: string, groupId: string, ownerId: string) => {
       const index = this.receiptsData.findIndex(
         (record) => record.id === id && record.groupId === groupId && record.ownerId === ownerId
@@ -415,6 +424,9 @@ const receiptModel: any =
         receiptId: String,
         status: String,
         provider: String,
+        extraction: Schema.Types.Mixed,
+        approvalHistory: { type: [Schema.Types.Mixed], default: [] },
+        approvedAt: Date,
         error: String,
       },
       { timestamps: true, collection: "receipts" }
@@ -531,6 +543,10 @@ export const mongoRepositories: Repositories = {
     },
     findByHash: async (contentHash, groupId, ownerId) => {
       const value = await receiptModel.findOne({ contentHash, groupId, ownerId });
+      return value ? map(value) : null;
+    },
+    update: async (id, groupId, ownerId, patch) => {
+      const value = await receiptModel.findOneAndUpdate({ _id: id, groupId, ownerId }, patch, { new: true });
       return value ? map(value) : null;
     },
     remove: async (id, groupId, ownerId) => {

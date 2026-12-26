@@ -55,9 +55,9 @@ test("API returns safe validation errors with isolated in-memory data", async ()
   const server = await new Promise((resolve, reject) => {
     const instance = createApp({ config: { corsOrigins: [] }, groupModel: groups, expenseModel: expenses }).listen(
       0,
-      "127.0.0.1",
-      () => resolve(instance)
+      "127.0.0.1"
     );
+    instance.once("listening", () => resolve(instance));
     instance.on("error", reject);
   });
   try {

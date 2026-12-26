@@ -949,8 +949,27 @@ function ReceiptStudio() {
   const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
   const [groupName, setGroupName] = useState("");
   const [result, setResult] = useState<any>(null);
+  const [extraction, setExtraction] = useState<any>(null);
+  const [payer, setPayer] = useState("");
+  const [participants, setParticipants] = useState<string[]>([]);
   const upload = useMutation({ mutationFn: api.uploadReceipt, onSuccess: setResult });
   const group = groupName || groups.data?.[0]?.name || "";
+  const selectedGroup = groups.data?.find((item) => item.name === group);
+  const confirm = useMutation({
+    mutationFn: () =>
+      api.confirmReceipt(group, result.record.id, {
+        extraction,
+        payer,
+        participants,
+        idempotencyKey: `receipt-${result.record.id}`,
+      }),
+  });
+  useEffect(() => {
+    if (!result?.extraction) return;
+    setExtraction(result.extraction);
+    setPayer(selectedGroup?.members?.[0] || "");
+    setParticipants(selectedGroup?.members || []);
+  }, [result, selectedGroup]);
   const onFile = (file: File) => {
     if (!file.type || !["image/jpeg", "image/png", "application/pdf"].includes(file.type)) return;
     const reader = new FileReader();
@@ -966,6 +985,13 @@ function ReceiptStudio() {
     };
     reader.readAsDataURL(file);
   };
+  const updateItem = (index: number, field: string, value: string) =>
+    setExtraction((current: any) => ({
+      ...current,
+      line_items: current.line_items.map((item: any, itemIndex: number) =>
+        itemIndex === index ? { ...item, [field]: field === "amount_minor" ? Number(value || 0) : value } : item
+      ),
+    }));
   return (
     <>
       <div className="page-title">
@@ -997,16 +1023,110 @@ function ReceiptStudio() {
         {upload.isPending && <Loading />}
         {upload.isError && <ErrorState message={upload.error.message} retry={() => undefined} />}
         {result && (
-          <div className="split-preview">
-            <strong>{result.extraction?.merchant || "Receipt ready for review"}</strong>
-            <br />
-            {result.extraction?.receipt_date || "Date unknown"} · {result.extraction?.currency || "INR"}{" "}
-            {result.extraction?.total_minor ?? "—"} minor units
-            <br />
+          <div className="split-preview receipt-review">
+            <strong>Review before creating an expense</strong>
+            <label>
+              Merchant
+              <input
+                value={extraction?.merchant || ""}
+                onChange={(e) => setExtraction({ ...extraction, merchant: e.target.value })}
+              />
+            </label>
+            <label>
+              Date
+              <input
+                value={extraction?.receipt_date || ""}
+                onChange={(e) => setExtraction({ ...extraction, receipt_date: e.target.value })}
+              />
+            </label>
+            <label>
+              Currency
+              <input
+                value={extraction?.currency || "INR"}
+                maxLength={3}
+                onChange={(e) => setExtraction({ ...extraction, currency: e.target.value.toUpperCase() })}
+              />
+            </label>
+            <label>
+              Subtotal (paise)
+              <input
+                type="number"
+                value={extraction?.subtotal_minor ?? 0}
+                onChange={(e) => setExtraction({ ...extraction, subtotal_minor: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              Discount (paise)
+              <input
+                type="number"
+                value={extraction?.discount_minor ?? 0}
+                onChange={(e) => setExtraction({ ...extraction, discount_minor: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              Tax (paise)
+              <input
+                type="number"
+                value={extraction?.tax_minor ?? 0}
+                onChange={(e) => setExtraction({ ...extraction, tax_minor: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              Total (paise)
+              <input
+                type="number"
+                value={extraction?.total_minor ?? 0}
+                onChange={(e) => setExtraction({ ...extraction, total_minor: Number(e.target.value) })}
+              />
+            </label>
+            <h4>Line items</h4>
+            {(extraction?.line_items || []).map((item: any, index: number) => (
+              <div className="expense-row" key={`${item.description}-${index}`}>
+                <input value={item.description} onChange={(e) => updateItem(index, "description", e.target.value)} />
+                <input
+                  type="number"
+                  value={item.amount_minor}
+                  onChange={(e) => updateItem(index, "amount_minor", e.target.value)}
+                />
+              </div>
+            ))}
+            <label>
+              Payer
+              <select value={payer} onChange={(e) => setPayer(e.target.value)}>
+                {selectedGroup?.members.map((member) => (
+                  <option key={member}>{member}</option>
+                ))}
+              </select>
+            </label>
+            <fieldset>
+              <legend>Participants</legend>
+              {selectedGroup?.members.map((member) => (
+                <label key={member}>
+                  <input
+                    type="checkbox"
+                    checked={participants.includes(member)}
+                    onChange={(e) =>
+                      setParticipants(
+                        e.target.checked ? [...participants, member] : participants.filter((item) => item !== member)
+                      )
+                    }
+                  />{" "}
+                  {member}
+                </label>
+              ))}
+            </fieldset>
             <small>
-              Provider: {result.extraction?.provenance || "fixture"}. No expense is created until a human confirms the
-              reviewed draft.
+              Provider: {extraction?.provenance || "fixture"}. Confirmation is idempotent and creates equal paise
+              allocations.
             </small>
+            {confirm.isError && <em>{confirm.error.message}</em>}
+            {confirm.data ? (
+              <strong>Expense created from reviewed receipt.</strong>
+            ) : (
+              <button className="primary-button" onClick={() => confirm.mutate()} disabled={confirm.isPending}>
+                {confirm.isPending ? "Confirming…" : "Confirm receipt expense"}
+              </button>
+            )}
           </div>
         )}
       </section>

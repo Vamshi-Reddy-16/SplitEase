@@ -1,6 +1,7 @@
 const { test, expect } = require("playwright/test");
 
 test("authenticated registration, logout, login restoration, and private expense flow", async ({ page }, testInfo) => {
+  await page.context().clearCookies();
   await page.request.post("/api/v1/test/reset");
   const suffix = `${testInfo.project.name}-${Date.now()}`;
   await page.goto("/");

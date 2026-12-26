@@ -419,11 +419,93 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
         receiptId: payload.receipt_id,
         status: "ready",
         provider: String(req.body?.provider || "fixture"),
+        extraction: payload.extraction,
+        approvalHistory: [
+          { action: "processed", provider: String(req.body?.provider || "fixture"), at: new Date().toISOString() },
+        ],
       });
       await recordActivity(req, group.id, "receipt.processed", `Receipt processed: ${filename}`, record.id);
       return res
         .status(201)
         .json(ok({ record, extraction: payload.extraction, duplicate: Boolean(payload.duplicate) }));
+    })
+  );
+  router.post(
+    "/groups/:name/receipts/:id/confirm",
+    asyncRoute(async (req, res) => {
+      const group = await accessibleGroup(req, String(req.params.name));
+      const ownerId = authenticatedUserId(req);
+      const record =
+        group && ownerId ? await repositories.receipts.findById(String(req.params.id), group.id, ownerId) : null;
+      if (!group || !ownerId || !record) return res.status(404).json(fail("RECEIPT_NOT_FOUND", "Receipt not found."));
+      const extraction: any = req.body?.extraction || record.extraction;
+      const payer = String(req.body?.payer || "");
+      const participants = Array.isArray(req.body?.participants) ? req.body.participants.map(String) : [];
+      const totalMinor = String(extraction?.total_minor ?? "");
+      const lineItems = Array.isArray(extraction?.line_items) ? extraction.line_items : [];
+      const lineTotal = lineItems.reduce((sum: bigint, item: any) => sum + BigInt(String(item.amount_minor || 0)), 0n);
+      const subtotal = extraction?.subtotal_minor == null ? null : BigInt(String(extraction.subtotal_minor));
+      const expected =
+        subtotal == null
+          ? null
+          : subtotal -
+            BigInt(String(extraction.discount_minor || 0)) +
+            BigInt(String(extraction.tax_minor || 0)) +
+            BigInt(String(extraction.tip_minor || 0));
+      if (
+        !payer ||
+        !participants.length ||
+        !group.members.includes(payer) ||
+        participants.some((member: string) => !group.members.includes(member))
+      )
+        return res.status(400).json(fail("INVALID_RECEIPT_REVIEW", "Choose a valid payer and participants."));
+      if (
+        !/^\d+$/.test(totalMinor) ||
+        (subtotal != null && lineTotal !== subtotal) ||
+        (expected != null && expected !== BigInt(totalMinor))
+      )
+        return res
+          .status(422)
+          .json(fail("RECEIPT_NOT_RECONCILED", "Receipt line items, adjustments, and total do not reconcile."));
+      const idempotencyKey = String(req.body?.idempotencyKey || `receipt-${record.id}`);
+      const request = {
+        groupName: group.name,
+        description: String(extraction.merchant || record.filename),
+        amountMinor: totalMinor,
+        currency: String(extraction.currency || "INR"),
+        payer,
+        splitAmong: participants,
+        strategy: "equal" as const,
+        idempotencyKey,
+      };
+      const parsed = createPreciseExpenseSchema.safeParse(request);
+      if (!parsed.success)
+        return res
+          .status(400)
+          .json(fail("INVALID_RECEIPT_REVIEW", parsed.error.issues[0]?.message || "Invalid reviewed receipt."));
+      const requestHash = createHash("sha256").update(JSON.stringify(parsed.data)).digest("hex");
+      const existing = await repositories.preciseExpenses.findByIdempotencyKey(idempotencyKey, ownerId, group.id);
+      if (existing) return res.json(ok({ expense: existing, receipt: record, idempotent: true }));
+      const allocations = splitEqual(BigInt(totalMinor), participants).map((allocation) => ({
+        member: allocation.member,
+        amountMinor: allocation.amountMinor.toString(),
+      }));
+      const expense = await repositories.preciseExpenses.create(
+        parsed.data,
+        allocations,
+        ownerId,
+        group.id,
+        requestHash
+      );
+      const updated = await repositories.receipts.update(record.id, group.id, ownerId, {
+        approvedAt: new Date().toISOString(),
+        approvalHistory: [
+          ...(record.approvalHistory || []),
+          { action: "approved", expenseId: expense.id, at: new Date().toISOString() },
+        ],
+      });
+      await recordActivity(req, group.id, "receipt.approved", `Receipt approved: ${record.filename}`, expense.id);
+      return res.status(201).json(ok({ expense, receipt: updated || record, idempotent: false }));
     })
   );
   router.get(

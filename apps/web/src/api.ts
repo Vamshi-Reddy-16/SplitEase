@@ -120,6 +120,11 @@ export const api = {
     contentBase64: string;
     provider?: string;
   }) => request<any>("/receipts", { method: "POST", body: JSON.stringify(input) }),
+  confirmReceipt: (groupName: string, id: string, input: Record<string, any>) =>
+    request<any>(`/groups/${encodeURIComponent(groupName)}/receipts/${id}/confirm`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   deleteReceipt: (groupName: string, id: string) =>
     request<any>(`/groups/${encodeURIComponent(groupName)}/receipts/${id}`, { method: "DELETE" }),
 };

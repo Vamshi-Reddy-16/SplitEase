@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApiApp } from "../src/app.js";
 import { MemoryRepositories } from "../src/repositories.js";
 import { once } from "node:events";
+import { MemoryAuthStore } from "../src/auth.js";
 
 test("v1 API creates a group, expense, and authoritative summary", async () => {
   const server = createApiApp(new MemoryRepositories(), [], { authRequired: false }).listen(0);
@@ -182,6 +183,101 @@ test("settlements are bookkeeping records with confirmation and reversal", async
   );
   assert.equal(excessive.status, 409);
   server.close();
+});
+
+test("receipt review reconciles exact paise and confirmation is idempotent", async () => {
+  const repositories = new MemoryRepositories();
+  const authStore = new MemoryAuthStore();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input: any, init?: any) => {
+    if (String(input).includes("/v1/receipts/extract"))
+      return new Response(
+        JSON.stringify({
+          receipt_id: "fixture-receipt",
+          duplicate: false,
+          extraction: {
+            merchant: "Synthetic Cafe",
+            receipt_date: "2026-01-01",
+            currency: "INR",
+            line_items: [{ description: "Lunch", amount_minor: 10000 }],
+            subtotal_minor: 10000,
+            discount_minor: 0,
+            tax_minor: 1800,
+            tip_minor: 0,
+            total_minor: 11800,
+            provenance: "fixture",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    return realFetch(input, init);
+  };
+  const server = createApiApp(repositories, [], { authStore, authRequired: true }).listen(0);
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const json = (value: unknown, cookie = "", csrf = "") => ({
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(cookie ? { cookie } : {}),
+      ...(csrf ? { "x-csrf-token": csrf } : {}),
+    },
+    body: JSON.stringify(value),
+  });
+  try {
+    const registration = await realFetch(
+      `${base}/api/v1/auth/register`,
+      json({ email: "receipt@example.test", displayName: "Receipt Owner", password: "ReceiptPassword123!" })
+    );
+    const registrationBody = (await registration.json()) as any;
+    const cookie = registration.headers.get("set-cookie")!.split(";")[0];
+    const csrf = registrationBody.data.csrfToken;
+    const group = await realFetch(
+      `${base}/api/v1/groups`,
+      json({ name: "Receipt Group", members: ["Receipt Owner", "Partner"] }, cookie, csrf)
+    );
+    assert.equal(group.status, 201);
+    const contentBase64 = Buffer.from(`\x89PNG\r\n\x1a\n{"fixture":true}`).toString("base64");
+    const upload = await realFetch(
+      `${base}/api/v1/receipts`,
+      json(
+        {
+          groupName: "Receipt Group",
+          filename: "receipt.png",
+          mimeType: "image/png",
+          contentBase64,
+          provider: "fixture",
+        },
+        cookie,
+        csrf
+      )
+    );
+    assert.equal(upload.status, 201);
+    const uploaded = (await upload.json()) as any;
+    const review = {
+      extraction: uploaded.data.extraction,
+      payer: "Receipt Owner",
+      participants: ["Receipt Owner", "Partner"],
+      idempotencyKey: "receipt-confirm-1",
+    };
+    const confirmed = await realFetch(
+      `${base}/api/v1/groups/Receipt%20Group/receipts/${uploaded.data.record.id}/confirm`,
+      json(review, cookie, csrf)
+    );
+    assert.equal(confirmed.status, 201);
+    assert.equal((await confirmed.json()).data.expense.amountMinor, "11800");
+    const replay = await realFetch(
+      `${base}/api/v1/groups/Receipt%20Group/receipts/${uploaded.data.record.id}/confirm`,
+      json(review, cookie, csrf)
+    );
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).data.idempotent, true);
+  } finally {
+    globalThis.fetch = realFetch;
+    server.close();
+  }
 });
 
 test("recurring expenses and activity records persist with pause and resume state", async () => {

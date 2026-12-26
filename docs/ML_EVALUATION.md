@@ -1,6 +1,8 @@
 # SplitEase ML evaluation
 
-`services/ml/evaluate.py` generates a deterministic synthetic dataset with seed `20261226`, writes its SHA-256 fingerprint, and evaluates classification, chronological forecasting, and interpretable anomaly baselines. The current artifact contains 240 synthetic records and a 60-record classification holdout.
+`services/ml/evaluate.py` generates a deterministic synthetic dataset with seed `20261226`, writes its SHA-256 fingerprint, and evaluates classification, chronological forecasting, and interpretable anomaly baselines. The current artifact contains 320 synthetic records, a 192-record training set, and a 128-record held-out classification set using separate template families. Metrics are synthetic-only and must not be interpreted as production financial performance.
+
+The evaluated classifiers are DummyClassifier, the existing keyword baseline, TF-IDF plus Logistic Regression, and TF-IDF plus Linear SVM. The current measured results are retained in `services/ml/artifacts/evaluation.json`; the keyword baseline remains strongest on this synthetic holdout, so it is not replaced by a weaker trained model. Both trained artifacts are versioned and SHA-256 verified before inference.
 
 Current measured synthetic run:
 
