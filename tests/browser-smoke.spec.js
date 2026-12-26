@@ -58,8 +58,26 @@ async function exerciseDashboard(page, projectName) {
   expect(failedRequests, `failed requests: ${failedRequests.join(" | ")}`).toEqual([]);
 }
 
+async function registerIsolatedUser(page, projectName) {
+  if (
+    await page
+      .getByRole("heading", { name: "Welcome back." })
+      .isVisible()
+      .catch(() => false)
+  ) {
+    await page.getByRole("button", { name: "Need an account? Register" }).click();
+    await page.getByLabel("Display name").fill(`Smoke ${projectName}`);
+    await page.getByLabel("Email").fill(`smoke-${projectName}@example.test`);
+    await page.getByLabel("Password").fill("SmokePassword123!");
+    await page.getByRole("button", { name: "Register", exact: true }).click();
+  }
+  await expect(page.getByRole("heading", { name: "Your money, in balance." })).toBeVisible();
+}
+
 test("SplitEase dashboard core workflow", async ({ page }, testInfo) => {
   await page.request.post("/api/v1/test/reset");
+  await page.goto("/");
+  await registerIsolatedUser(page, testInfo.project.name);
   await exerciseDashboard(page, testInfo.project.name);
   await page.screenshot({ path: `test-results/${testInfo.project.name}-dashboard.png` });
 });

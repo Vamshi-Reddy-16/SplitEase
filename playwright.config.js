@@ -2,7 +2,7 @@ const { defineConfig, devices } = require("playwright/test");
 
 module.exports = defineConfig({
   testDir: "./tests",
-  testMatch: /browser-smoke\.spec\.js/,
+  testMatch: /browser-(smoke|auth)\.spec\.js/,
   timeout: 30000,
   workers: 1,
   outputDir: "test-results",
@@ -14,7 +14,7 @@ module.exports = defineConfig({
   },
   webServer: {
     command:
-      "SKIP_DATABASE=1 TEST_MODE=1 AUTH_REQUIRED=0 VITE_AUTH_REQUIRED=0 CORS_ORIGINS=http://127.0.0.1:4174 npm run dev",
+      "SKIP_DATABASE=1 TEST_MODE=1 AUTH_REQUIRED=1 VITE_AUTH_REQUIRED=1 CORS_ORIGINS=http://127.0.0.1:4174 npm run dev",
     url: "http://127.0.0.1:4174",
     reuseExistingServer: false,
     timeout: 15000,
