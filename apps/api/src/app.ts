@@ -1,7 +1,15 @@
 import cors from "cors";
 import express, { type RequestHandler } from "express";
-import { createExpenseSchema, createGroupSchema } from "@splitease/contracts";
-import { calculateBalances, makeSettlements } from "@splitease/domain";
+import { createExpenseSchema, createGroupSchema, createPreciseExpenseSchema } from "@splitease/contracts";
+import {
+  allocationTotal,
+  calculateBalances,
+  makeSettlements,
+  splitEqual,
+  splitExact,
+  splitPercentage,
+  splitWeighted,
+} from "@splitease/domain";
 import type { Repositories } from "./repositories.js";
 import { hashPassword, normalizeEmail, type AuthStore, verifyPassword, newToken, SESSION_TTL_MS } from "./auth.js";
 
@@ -171,6 +179,71 @@ export function createApiApp(repositories: Repositories, origins: string[] = [],
       if (parsed.data.splitAmong.some((member) => !group.members.includes(member)))
         return res.status(400).json(fail("INVALID_PARTICIPANT", "Choose valid split members."));
       return res.status(201).json(ok(await repositories.expenses.create(parsed.data)));
+    })
+  );
+  router.get(
+    "/groups/:name/precise-expenses",
+    asyncRoute(async (req, res) => {
+      const group = await repositories.groups.findByName(String(req.params.name));
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      return res.json(ok(await repositories.preciseExpenses.list(group.name)));
+    })
+  );
+  router.post(
+    "/precise-expenses",
+    asyncRoute(async (req, res) => {
+      const parsed = createPreciseExpenseSchema.safeParse(req.body);
+      if (!parsed.success)
+        return res
+          .status(400)
+          .json(fail("INVALID_PRECISE_EXPENSE", parsed.error.issues[0]?.message || "Invalid expense."));
+      const input = parsed.data;
+      const group = await repositories.groups.findByName(input.groupName);
+      if (!group) return res.status(404).json(fail("GROUP_NOT_FOUND", "Group not found."));
+      if (!group.members.includes(input.payer)) return res.status(400).json(fail("INVALID_PAYER", "Invalid payer."));
+      if (input.splitAmong.some((member) => !group.members.includes(member)))
+        return res.status(400).json(fail("INVALID_PARTICIPANT", "Choose valid split members."));
+      if (input.idempotencyKey) {
+        const existing = await repositories.preciseExpenses.findByIdempotencyKey(input.idempotencyKey);
+        if (existing) return res.status(200).json(ok(existing));
+      }
+      try {
+        const total = BigInt(input.amountMinor);
+        const allocations =
+          input.strategy === "equal"
+            ? splitEqual(total, input.splitAmong)
+            : input.strategy === "exact"
+              ? splitExact(
+                  total,
+                  input.splitAmong.map((member) => ({
+                    member,
+                    amountMinor: BigInt(input.exactAmounts?.[member] || "-1"),
+                  }))
+                )
+              : input.strategy === "percentage"
+                ? splitPercentage(
+                    total,
+                    input.splitAmong.map((member) => ({ member, percentage: Number(input.percentages?.[member]) }))
+                  )
+                : splitWeighted(
+                    total,
+                    input.splitAmong.map((member) => ({ member, weight: Number(input.weights?.[member]) }))
+                  );
+        if (allocationTotal(allocations) !== total) throw new Error("Allocation did not reconcile.");
+        return res.status(201).json(
+          ok(
+            await repositories.preciseExpenses.create(
+              input,
+              allocations.map((allocation) => ({
+                member: allocation.member,
+                amountMinor: allocation.amountMinor.toString(),
+              }))
+            )
+          )
+        );
+      } catch (error: any) {
+        return res.status(400).json(fail("INVALID_ALLOCATION", error.message || "Allocation is invalid."));
+      }
     })
   );
   router.get(

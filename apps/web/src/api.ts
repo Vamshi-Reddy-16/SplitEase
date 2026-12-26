@@ -1,4 +1,12 @@
-import type { CreateExpenseInput, CreateGroupInput, Expense, Group, GroupSummary } from "@splitease/contracts";
+import type {
+  CreateExpenseInput,
+  CreateGroupInput,
+  CreatePreciseExpenseInput,
+  Expense,
+  Group,
+  GroupSummary,
+  PreciseExpense,
+} from "@splitease/contracts";
 type Envelope<T> = { success: true; data: T };
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
@@ -16,5 +24,7 @@ export const api = {
     request<Expense[]>(`/expenses${groupName ? `?groupName=${encodeURIComponent(groupName)}` : ""}`),
   createExpense: (input: CreateExpenseInput) =>
     request<Expense>("/expenses", { method: "POST", body: JSON.stringify(input) }),
+  createPreciseExpense: (input: CreatePreciseExpenseInput) =>
+    request<PreciseExpense>("/precise-expenses", { method: "POST", body: JSON.stringify(input) }),
   summary: (name: string) => request<GroupSummary>(`/groups/${encodeURIComponent(name)}/summary`),
 };

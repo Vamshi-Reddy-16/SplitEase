@@ -33,6 +33,34 @@ export const createExpenseSchema = z.object({
   payer: z.string().trim().min(1),
   splitAmong: z.array(z.string()).min(1).max(100),
 });
+export const splitStrategySchema = z.enum(["equal", "exact", "percentage", "weighted"]);
+const minorUnitsSchema = z.string().regex(/^(0|[1-9]\d*)$/, "Use a non-negative integer minor-unit amount.");
+const allocationSchema = z.object({ member: memberSchema, amountMinor: minorUnitsSchema });
+export const preciseExpenseSchema = z.object({
+  id: z.string(),
+  groupName: z.string(),
+  description: z.string().trim().min(1).max(500),
+  amountMinor: minorUnitsSchema,
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  payer: memberSchema,
+  strategy: splitStrategySchema,
+  allocations: z.array(allocationSchema).min(1),
+  createdAt: z.string(),
+  reversedAt: z.string().nullable().optional(),
+});
+export const createPreciseExpenseSchema = z.object({
+  groupName: z.string().trim().min(1).max(120),
+  description: z.string().trim().min(1).max(500),
+  amountMinor: minorUnitsSchema,
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  payer: memberSchema,
+  splitAmong: z.array(memberSchema).min(1).max(100),
+  strategy: splitStrategySchema,
+  exactAmounts: z.record(z.string(), z.string()).optional(),
+  percentages: z.record(z.string(), z.string()).optional(),
+  weights: z.record(z.string(), z.string()).optional(),
+  idempotencyKey: z.string().trim().min(8).max(200).optional(),
+});
 export const balanceSchema = z.object({ paid: z.number(), share: z.number(), net: z.number() });
 export const settlementSchema = z.object({ from: z.string(), to: z.string(), amount: z.number() });
 export const groupSummarySchema = z.object({
@@ -50,6 +78,8 @@ export type Group = z.infer<typeof groupSchema>;
 export type CreateGroupInput = z.infer<typeof createGroupSchema>;
 export type Expense = z.infer<typeof expenseSchema>;
 export type CreateExpenseInput = z.infer<typeof createExpenseSchema>;
+export type PreciseExpense = z.infer<typeof preciseExpenseSchema>;
+export type CreatePreciseExpenseInput = z.infer<typeof createPreciseExpenseSchema>;
 export type Balance = z.infer<typeof balanceSchema>;
 export type Settlement = z.infer<typeof settlementSchema>;
 export type GroupSummary = z.infer<typeof groupSummarySchema>;

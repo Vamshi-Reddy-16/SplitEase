@@ -388,6 +388,8 @@ function Expenses() {
   const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
   const [groupName, setGroupName] = useState("");
   const [search, setSearch] = useState("");
+  const [strategy, setStrategy] = useState<"equal" | "exact" | "percentage" | "weighted">("equal");
+  const [allocationValues, setAllocationValues] = useState("");
   const group = groups.data?.find((item) => item.name === groupName) || groups.data?.[0];
   const expenses = useQuery({
     queryKey: ["expenses", group?.name],
@@ -401,6 +403,16 @@ function Expenses() {
       client.invalidateQueries({ queryKey: ["expenses"] });
       client.invalidateQueries({ queryKey: ["summary"] });
       reset();
+    },
+  });
+  const preciseMutation = useMutation({
+    mutationFn: api.createPreciseExpense,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["expenses"] });
+      client.invalidateQueries({ queryKey: ["summary"] });
+      reset();
+      setAllocationValues("");
+      setStrategy("equal");
     },
   });
   const {
@@ -418,6 +430,32 @@ function Expenses() {
     ?.slice()
     .reverse()
     .filter((expense) => `${expense.description} ${expense.payer}`.toLowerCase().includes(search.toLowerCase()));
+  const submitExpense = (value: CreateExpenseInput) => {
+    if (strategy === "equal") return mutation.mutate({ ...value, groupName: group!.name });
+    const values = allocationValues.split(",").map((item) => item.trim());
+    if (values.length !== selected.length || values.some((item) => !/^\d+(\.\d+)?$/.test(item))) return;
+    const minor = (amount: string) => {
+      const [whole, fraction = ""] = amount.split(".");
+      return `${BigInt(whole!) * 100n + BigInt((fraction + "00").slice(0, 2))}`;
+    };
+    const mapped: Record<string, string> = Object.fromEntries(
+      selected.map((member, index) => [member, values[index]!])
+    ) as Record<string, string>;
+    preciseMutation.mutate({
+      groupName: group!.name,
+      description: value.description,
+      amountMinor: minor(String(value.amount)),
+      currency: "INR",
+      payer: value.payer,
+      splitAmong: selected,
+      strategy,
+      ...(strategy === "exact"
+        ? { exactAmounts: Object.fromEntries(Object.entries(mapped).map(([key, item]) => [key, minor(item)])) }
+        : {}),
+      ...(strategy === "percentage" ? { percentages: mapped } : {}),
+      ...(strategy === "weighted" ? { weights: mapped } : {}),
+    });
+  };
   return (
     <>
       <div className="page-title">
@@ -431,15 +469,11 @@ function Expenses() {
           <div className="panel-heading">
             <div>
               <h3>Add expense</h3>
-              <p>Phase 1 supports equal splitting.</p>
+              <p>Choose a deterministic split; every paise is reconciled by the API.</p>
             </div>
           </div>
           {group ? (
-            <form
-              onSubmit={handleSubmit((value) =>
-                mutation.mutate({ ...(value as CreateExpenseInput), groupName: group.name })
-              )}
-            >
+            <form onSubmit={handleSubmit(submitExpense)}>
               <label>
                 Group
                 <select value={group.name} onChange={(e) => setGroupName(e.target.value)}>
@@ -460,6 +494,15 @@ function Expenses() {
                 {errors.amount && <em>{errors.amount.message}</em>}
               </label>
               <label>
+                Split strategy
+                <select value={strategy} onChange={(event) => setStrategy(event.target.value as typeof strategy)}>
+                  <option value="equal">Equal</option>
+                  <option value="exact">Exact amounts</option>
+                  <option value="percentage">Percentages</option>
+                  <option value="weighted">Weighted shares</option>
+                </select>
+              </label>
+              <label>
                 Payer
                 <select {...register("payer")}>
                   <option value="">Choose payer</option>
@@ -477,15 +520,27 @@ function Expenses() {
                   </label>
                 ))}
               </fieldset>
+              {strategy !== "equal" && (
+                <label>
+                  {strategy === "exact" ? "Amounts (INR)" : strategy === "percentage" ? "Percentages" : "Weights"} — one
+                  per selected member
+                  <input
+                    value={allocationValues}
+                    onChange={(event) => setAllocationValues(event.target.value)}
+                    placeholder="e.g. 25, 25, 50"
+                  />
+                </label>
+              )}
               <div className="split-preview">
                 {selected.length && watch("amount")
                   ? `${money(Number(watch("amount")) / selected.length)} each`
                   : "Select members to preview the equal split."}
               </div>
-              <button className="primary-button" disabled={mutation.isPending}>
-                {mutation.isPending ? "Saving…" : "Save expense"}
+              <button className="primary-button" disabled={mutation.isPending || preciseMutation.isPending}>
+                {mutation.isPending || preciseMutation.isPending ? "Saving…" : "Save expense"}
               </button>
               {mutation.isError && <em>{mutation.error.message}</em>}
+              {preciseMutation.isError && <em>{preciseMutation.error.message}</em>}
             </form>
           ) : (
             <div className="empty">Create a group before recording an expense.</div>

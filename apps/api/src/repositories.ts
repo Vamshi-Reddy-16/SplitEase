@@ -1,4 +1,11 @@
-import type { CreateExpenseInput, CreateGroupInput, Expense, Group } from "@splitease/contracts";
+import type {
+  CreateExpenseInput,
+  CreateGroupInput,
+  CreatePreciseExpenseInput,
+  Expense,
+  Group,
+  PreciseExpense,
+} from "@splitease/contracts";
 import mongoose, { Schema } from "mongoose";
 
 export interface Repositories {
@@ -9,6 +16,14 @@ export interface Repositories {
     create(input: CreateGroupInput): Promise<Group>;
   };
   expenses: { list(groupName?: string): Promise<Expense[]>; create(input: CreateExpenseInput): Promise<Expense> };
+  preciseExpenses: {
+    list(groupName?: string): Promise<PreciseExpense[]>;
+    findByIdempotencyKey(key: string): Promise<PreciseExpense | null>;
+    create(
+      input: CreatePreciseExpenseInput,
+      allocations: { member: string; amountMinor: string }[]
+    ): Promise<PreciseExpense>;
+  };
 }
 
 const now = () => new Date().toISOString();
@@ -33,6 +48,7 @@ export class MemoryRepositories implements Repositories {
   reset() {
     this.groupsData = [];
     this.expensesData = [];
+    this.preciseExpensesData = [];
   }
   groups = {
     list: async () => [...this.groupsData],
@@ -51,6 +67,29 @@ export class MemoryRepositories implements Repositories {
     create: async (input: CreateExpenseInput) => {
       const expense = { id: crypto.randomUUID(), ...input, createdAt: now() };
       this.expensesData.push(expense);
+      return expense;
+    },
+  };
+  private preciseExpensesData: PreciseExpense[] = [];
+  private preciseIdempotency = new Map<string, PreciseExpense>();
+  preciseExpenses = {
+    list: async (groupName?: string) =>
+      this.preciseExpensesData.filter((expense) => !groupName || expense.groupName === groupName),
+    findByIdempotencyKey: async (key: string) => this.preciseIdempotency.get(key) ?? null,
+    create: async (input: CreatePreciseExpenseInput, allocations: { member: string; amountMinor: string }[]) => {
+      const expense: PreciseExpense = {
+        id: crypto.randomUUID(),
+        groupName: input.groupName,
+        description: input.description,
+        amountMinor: input.amountMinor,
+        currency: input.currency,
+        payer: input.payer,
+        strategy: input.strategy,
+        allocations,
+        createdAt: now(),
+      };
+      this.preciseExpensesData.push(expense);
+      if (input.idempotencyKey) this.preciseIdempotency.set(input.idempotencyKey, expense);
       return expense;
     },
   };
@@ -74,6 +113,25 @@ const expenseModel =
       { timestamps: true, collection: "expenses" }
     )
   );
+const preciseExpenseModel =
+  mongoose.models.PreciseExpenseV1 ||
+  mongoose.model<any>(
+    "PreciseExpenseV1",
+    new Schema(
+      {
+        groupName: String,
+        description: String,
+        amountMinor: { type: String, required: true },
+        currency: { type: String, required: true },
+        payer: String,
+        strategy: String,
+        allocations: [{ member: String, amountMinor: String }],
+        idempotencyKey: { type: String, index: true, sparse: true, unique: true },
+        reversedAt: Date,
+      },
+      { timestamps: true, collection: "precise_expenses" }
+    )
+  );
 const map = (value: any) => ({
   id: String(value._id),
   ...value.toObject(),
@@ -92,5 +150,14 @@ export const mongoRepositories: Repositories = {
     list: async (groupName) =>
       (await expenseModel.find((groupName ? { groupName } : {}) as any).sort({ createdAt: 1 })).map(map),
     create: async (input) => map(await expenseModel.create(input)),
+  },
+  preciseExpenses: {
+    list: async (groupName) =>
+      (await preciseExpenseModel.find((groupName ? { groupName } : {}) as any).sort({ createdAt: 1 })).map(map),
+    findByIdempotencyKey: async (key) => {
+      const value = await preciseExpenseModel.findOne({ idempotencyKey: key } as any);
+      return value ? map(value) : null;
+    },
+    create: async (input, allocations) => map(await preciseExpenseModel.create({ ...input, allocations })),
   },
 };
