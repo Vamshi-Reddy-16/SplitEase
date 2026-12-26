@@ -102,6 +102,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  toggleRecurring: (groupName: string, id: string, paused: boolean) =>
+    request<any>(`/groups/${encodeURIComponent(groupName)}/recurring/${id}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ paused }),
+    }),
+  generateRecurring: (groupName: string, id: string) =>
+    request<any>(`/groups/${encodeURIComponent(groupName)}/recurring/${id}/generate`, { method: "POST" }),
+  settlements: (groupName: string) => request<any[]>(`/groups/${encodeURIComponent(groupName)}/settlements`),
   notifications: () => request<any[]>("/notifications"),
   readNotification: (id: string) => request<any>(`/notifications/${id}/read`, { method: "POST" }),
   receipts: (groupName: string) => request<any[]>(`/groups/${encodeURIComponent(groupName)}/receipts`),

@@ -3,14 +3,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import {
   BarChart3,
+  Bell,
   Check,
   ChevronDown,
   CircleDollarSign,
   FileScan,
+  FileText,
   LayoutDashboard,
   Menu,
   Moon,
   Plus,
+  Repeat2,
   Search,
   Sun,
   Users,
@@ -78,6 +81,22 @@ function Shell({ children }: { children: React.ReactNode }) {
           <NavLink to="/receipts" onClick={() => setOpen(false)}>
             <FileScan size={18} />
             Receipt studio
+          </NavLink>
+          <NavLink to="/recurring" onClick={() => setOpen(false)}>
+            <Repeat2 size={18} />
+            Recurring
+          </NavLink>
+          <NavLink to="/activity" onClick={() => setOpen(false)}>
+            <FileText size={18} />
+            Activity
+          </NavLink>
+          <NavLink to="/notifications" onClick={() => setOpen(false)}>
+            <Bell size={18} />
+            Notifications
+          </NavLink>
+          <NavLink to="/reports" onClick={() => setOpen(false)}>
+            <FileText size={18} />
+            Reports
           </NavLink>
         </nav>
         <div className="sidebar-foot">
@@ -994,6 +1013,225 @@ function ReceiptStudio() {
     </>
   );
 }
+function Recurring() {
+  const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const [groupName, setGroupName] = useState("");
+  const group = groups.data?.find((item) => item.name === groupName) || groups.data?.[0];
+  const query = useQuery({
+    queryKey: ["recurring", group?.name],
+    queryFn: () => api.recurring(group!.name),
+    enabled: Boolean(group),
+  });
+  const [description, setDescription] = useState("");
+  const [amountMinor, setAmountMinor] = useState("");
+  const create = useMutation({
+    mutationFn: () =>
+      api.createRecurring(group!.name, {
+        description,
+        amountMinor,
+        currency: "INR",
+        payer: group!.members[0],
+        splitAmong: group!.members,
+        cadence: "monthly",
+      }),
+    onSuccess: () => {
+      setDescription("");
+      setAmountMinor("");
+      query.refetch();
+    },
+  });
+  const toggle = useMutation({
+    mutationFn: ({ id, paused }: { id: string; paused: boolean }) => api.toggleRecurring(group!.name, id, paused),
+    onSuccess: () => query.refetch(),
+  });
+  const generate = useMutation({
+    mutationFn: (id: string) => api.generateRecurring(group!.name, id),
+    onSuccess: () => query.refetch(),
+  });
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">PLANNED EXPENSES</span>
+          <h2>Recurring expenses</h2>
+          <p>Generate bookkeeping occurrences when they are due; no payment is executed.</p>
+        </div>
+      </div>
+      <section className="panel">
+        <div className="form-grid">
+          <label>
+            Group
+            <select value={group?.name || ""} onChange={(event) => setGroupName(event.target.value)}>
+              {groups.data?.map((item) => (
+                <option key={item.id}>{item.name}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Description
+            <input value={description} onChange={(event) => setDescription(event.target.value)} />
+          </label>
+          <label>
+            Amount (paise)
+            <input inputMode="numeric" value={amountMinor} onChange={(event) => setAmountMinor(event.target.value)} />
+          </label>
+        </div>
+        <button
+          className="primary-button"
+          onClick={() => create.mutate()}
+          disabled={!group || !description || !amountMinor || create.isPending}
+        >
+          Create recurring expense
+        </button>
+      </section>
+      <section className="panel">
+        {query.data?.length ? (
+          query.data.map((item: any) => (
+            <div className="expense-row" key={item.id}>
+              <div>
+                <strong>{item.description}</strong>
+                <small>
+                  {item.amountMinor} paise · next {new Date(item.nextOccurrence).toLocaleDateString()}
+                </small>
+              </div>
+              <span>{item.pausedAt ? "Paused" : "Active"}</span>
+              <button
+                className="secondary-button"
+                onClick={() => toggle.mutate({ id: item.id, paused: !item.pausedAt })}
+              >
+                {item.pausedAt ? "Resume" : "Pause"}
+              </button>
+              <button className="text-link" onClick={() => generate.mutate(item.id)} disabled={Boolean(item.pausedAt)}>
+                Generate
+              </button>
+            </div>
+          ))
+        ) : (
+          <div className="empty">No recurring expenses configured.</div>
+        )}
+      </section>
+    </>
+  );
+}
+function Activity() {
+  const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const group = groups.data?.[0];
+  const query = useQuery({
+    queryKey: ["activity", group?.name],
+    queryFn: () => api.activity(group!.name),
+    enabled: Boolean(group),
+  });
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">AUDIT TRAIL</span>
+          <h2>Activity</h2>
+          <p>Append-only group events and financial changes.</p>
+        </div>
+      </div>
+      <section className="panel">
+        {query.data?.length ? (
+          query.data
+            .slice()
+            .reverse()
+            .map((event: any) => (
+              <div className="expense-row" key={event.id}>
+                <div>
+                  <strong>{event.message}</strong>
+                  <small>
+                    {event.type} · {new Date(event.createdAt).toLocaleString()}
+                  </small>
+                </div>
+              </div>
+            ))
+        ) : (
+          <div className="empty">No activity recorded yet.</div>
+        )}
+      </section>
+    </>
+  );
+}
+function Notifications() {
+  const query = useQuery({ queryKey: ["notifications"], queryFn: api.notifications });
+  const read = useMutation({ mutationFn: api.readNotification, onSuccess: () => query.refetch() });
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">INBOX</span>
+          <h2>Notifications</h2>
+          <p>Updates about groups and recorded financial changes.</p>
+        </div>
+      </div>
+      <section className="panel">
+        {query.data?.length ? (
+          query.data.map((item: any) => (
+            <div className="expense-row" key={item.id}>
+              <div>
+                <strong>{item.message}</strong>
+                <small>
+                  {item.readAt ? "Read" : "Unread"} · {new Date(item.createdAt).toLocaleString()}
+                </small>
+              </div>
+              {!item.readAt && (
+                <button className="text-link" onClick={() => read.mutate(item.id)}>
+                  Mark read
+                </button>
+              )}
+            </div>
+          ))
+        ) : (
+          <div className="empty">No notifications.</div>
+        )}
+      </section>
+    </>
+  );
+}
+function Reports() {
+  const groups = useQuery({ queryKey: ["groups"], queryFn: api.groups });
+  const group = groups.data?.[0];
+  const settlements = useQuery({
+    queryKey: ["settlements", group?.name],
+    queryFn: () => api.settlements(group!.name),
+    enabled: Boolean(group),
+  });
+  return (
+    <>
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">STATEMENTS</span>
+          <h2>Reports and settlements</h2>
+          <p>Download the authorized group expense statement or review bookkeeping settlements.</p>
+        </div>
+        {group && (
+          <a className="primary-button" href={`/api/v1/groups/${encodeURIComponent(group.name)}/expenses.csv`}>
+            Export CSV
+          </a>
+        )}
+      </div>
+      <section className="panel">
+        <h3>Settlement history</h3>
+        {settlements.data?.length ? (
+          settlements.data.map((item: any) => (
+            <div className="expense-row" key={item.id}>
+              <div>
+                <strong>
+                  {item.from} → {item.to}
+                </strong>
+                <small>
+                  {item.amountMinor} {item.currency} · {item.status}
+                </small>
+              </div>
+            </div>
+          ))
+        ) : (
+          <div className="empty">No settlements recorded.</div>
+        )}
+      </section>
+    </>
+  );
+}
 export default function App() {
   return (
     <AuthGate>
@@ -1007,6 +1245,10 @@ export default function App() {
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/assistant" element={<Assistant />} />
           <Route path="/receipts" element={<ReceiptStudio />} />
+          <Route path="/recurring" element={<Recurring />} />
+          <Route path="/activity" element={<Activity />} />
+          <Route path="/notifications" element={<Notifications />} />
+          <Route path="/reports" element={<Reports />} />
         </Routes>
       </Shell>
     </AuthGate>
